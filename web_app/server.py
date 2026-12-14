@@ -369,7 +369,7 @@ class FxRatesIn(BaseModel):
 # ------------------------------------------------------------------
 # 0. Sağlık, Giriş & Canlı Kurlar
 # ------------------------------------------------------------------
-@app.get("/api/health")
+@app.api_route("/api/health", methods=["GET", "HEAD"])
 def api_health() -> Dict[str, Any]:
     s = get_svc()
     rates = s.finance.get_exchange_rates()
@@ -1185,7 +1185,7 @@ if os.path.isdir(STATIC_DIR):
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
-@app.get("/")
+@app.api_route("/", methods=["GET", "HEAD"])
 def index_page() -> FileResponse:
     return FileResponse(os.path.join(STATIC_DIR, "index.html"))
 
