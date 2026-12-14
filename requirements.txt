@@ -1,0 +1,16 @@
+customtkinter>=5.2.2
+matplotlib>=3.8.0
+openpyxl>=3.1.2
+reportlab>=4.1.0
+python-barcode>=0.15.1
+qrcode>=7.4.2
+pillow>=10.0.0
+numpy>=1.26.0
+scikit-learn>=1.4.0
+opencv-python>=4.9.0
+pyzbar>=0.1.9
+
+# --- Opsiyonel (v4.5) ---
+# pyinstaller>=6.0   # Tek tikla .exe paketleme (build_exe.bat)
+# pywin32>=306       # Windows RAW termal yazici destegi
+# pyserial>=3.5      # Seri/USB (COM) termal yazici destegi

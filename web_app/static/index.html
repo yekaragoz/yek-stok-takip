@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#1D4ED8" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="YEK Stok" />
+  <title>Yusuf Efe Karagöz'ün Stok Takip Programı</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/png" href="/assets/yek_logo_256.png" />
+  <link rel="apple-touch-icon" href="/assets/yek_logo_256.png" />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <!-- GİRİŞ EKRANI -->
+  <section id="login-view" class="login-wrap">
+    <div class="login-card">
+      <img src="/assets/yek_logo_256.png" alt="YEK Logo" class="login-logo" />
+      <h1>Yusuf Efe Karagöz'ün<br/>Stok Takip Programı</h1>
+      <p class="muted">YEK Kurumsal • Tam 16 Modüllü Stok, POS, Cari, ERP &amp; AI</p>
+      <form id="login-form">
+        <label>Kullanıcı Adı</label>
+        <input id="login-user" type="text" value="admin" autocomplete="username" required />
+        <label>Şifre</label>
+        <input id="login-pass" type="password" value="1234" autocomplete="current-password" required />
+        <div id="login-err" class="err-msg"></div>
+        <button type="submit" class="btn btn-primary btn-full">Giriş Yap</button>
+      </form>
+      <div class="quick-accounts">
+        <button type="button" class="btn btn-ghost" onclick="fillLogin('admin','1234')">Yönetici (admin/1234)</button>
+        <button type="button" class="btn btn-ghost" onclick="fillLogin('personel','1234')">Personel (personel/1234)</button>
+      </div>
+      <button id="install-btn-login" type="button" class="btn btn-teal btn-full hidden">📲 Telefona Uygulama Olarak Yükle</button>
+    </div>
+  </section>
+
+  <!-- ANA KABUK (Masaüstü Sol Menülü + Mobil Çekmeceli) -->
+  <div id="app-view" class="shell hidden">
+    <div id="drawer-backdrop" class="backdrop hidden" onclick="closeDrawer()"></div>
+    <aside id="sidebar" class="sidebar">
+      <div class="sb-brand">
+        <img src="/assets/yek_logo_256.png" alt="YEK" />
+        <div>
+          <div id="sb-company" class="sb-title">Yusuf Efe Karagöz'ün Stok Takip Programı</div>
+          <div id="sb-user" class="sb-sub">admin</div>
+        </div>
+      </div>
+      <nav id="sb-nav" class="sb-nav"></nav>
+      <div class="sb-foot">
+        <button class="btn btn-ghost btn-full btn-sm" onclick="showShortcuts()">⌨️ Kısayollar</button>
+        <button id="theme-toggle-btn" class="btn btn-ghost btn-full btn-sm mt6" onclick="toggleTheme()">☀️ Açık Tema</button>
+        <button class="btn btn-danger btn-full btn-sm mt6" onclick="logout(false)">🚪 Çıkış Yap</button>
+      </div>
+    </aside>
+
+    <div class="main-wrap">
+      <header class="topbar">
+        <div class="row gap">
+          <button class="icon-btn mobile-only" onclick="openDrawer()" title="Menü">☰</button>
+          <img src="/assets/yek_logo_256.png" alt="YEK" class="tb-logo desktop-only" />
+          <strong id="tb-info" class="page-ttl">Yusuf Efe Karagöz'ün Stok Takip Programı</strong>
+        </div>
+        <div class="row gap">
+          <span id="fx-ticker" class="fx-pill">🟡 Kur...</span>
+          <button class="icon-btn" onclick="refreshRatesNow()" title="Kuru Şimdi Çek">🔄</button>
+          <button id="fs-btn" class="btn btn-sm btn-ghost desktop-only" onclick="toggleFullscreen()">⛶ Tam Ekran</button>
+          <button id="notif-btn" class="notif-btn" onclick="openNotifications()" title="Bildirim Merkezi">🔔 Bildirim <span id="notif-cnt">0</span></button>
+          <button id="install-btn-top" class="icon-btn hidden" title="Telefona Yükle">📲</button>
+        </div>
+      </header>
+      <main id="page-root" class="page-root"></main>
+    </div>
+
+    <nav class="bottom-nav mobile-only">
+      <button class="bnav-btn active" data-page="dashboard" onclick="goPage('dashboard')"><span>📊</span>Panel</button>
+      <button class="bnav-btn" data-page="pos" onclick="goPage('pos')"><span>💳</span>POS</button>
+      <button class="bnav-btn" data-page="products" onclick="goPage('products')"><span>📦</span>Stok</button>
+      <button class="bnav-btn" data-page="customers" onclick="goPage('customers')"><span>👥</span>Cari</button>
+      <button class="bnav-btn" onclick="openDrawer()"><span>☰</span>Tümü</button>
+    </nav>
+  </div>
+
+  <!-- GENEL MODAL -->
+  <div id="modal-wrap" class="modal hidden" onclick="if(event.target===this)closeModal()">
+    <div class="modal-card">
+      <div class="card-hdr">
+        <h3 id="modal-title">Detay</h3>
+        <button class="btn btn-sm btn-danger" onclick="closeModal()">Kapat</button>
+      </div>
+      <div id="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- KAMERA BARKOD OKUYUCU -->
+  <div id="scanner-modal" class="modal hidden">
+    <div class="modal-card">
+      <div class="card-hdr">
+        <h3>📷 Canlı Barkod / QR Okuyucu</h3>
+        <button class="btn btn-sm btn-danger" onclick="closeScanner()">Kapat</button>
+      </div>
+      <video id="scanner-video" autoplay playsinline muted></video>
+      <p id="scanner-status" class="muted center">Kamerayı barkod veya QR koda tutun...</p>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/static/app.js"></script>
+  <script src="/static/pages_pro.js"></script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: yek-stok-takip
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: YEK_SECRET_KEY
+        generateValue: true
+      - key: YEK_CORS_ORIGINS
+        value: "*"

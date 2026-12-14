@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+*.db-wal
+*.db-shm
+stok_takip.db
+backups/
+logs/
+dist/
+build/
+*.spec
+.env
+db_config.json
+.venv/
+venv/
