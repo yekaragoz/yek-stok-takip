@@ -12,7 +12,10 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import barcode
-import matplotlib
+try:
+    import matplotlib
+except ImportError:
+    matplotlib = None  # type: ignore[assignment]
 import openpyxl
 import qrcode
 from barcode.writer import ImageWriter
@@ -34,13 +37,14 @@ _PDF_FONTS_READY: Optional[Tuple[str, str]] = None
 
 
 def _find_ttf_pair() -> Tuple[Optional[str], Optional[str]]:
-    mpl_ttf = os.path.join(matplotlib.get_data_path(), "fonts", "ttf")
+    mpl_ttf = os.path.join(matplotlib.get_data_path(), "fonts", "ttf") if matplotlib is not None else ""
     candidates = [
         (r"C:\Windows\Fonts\segoeui.ttf", r"C:\Windows\Fonts\segoeuib.ttf"),
         (r"C:\Windows\Fonts\arial.ttf", r"C:\Windows\Fonts\arialbd.ttf"),
-        (os.path.join(mpl_ttf, "DejaVuSans.ttf"), os.path.join(mpl_ttf, "DejaVuSans-Bold.ttf")),
         ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
     ]
+    if mpl_ttf:
+        candidates.insert(2, (os.path.join(mpl_ttf, "DejaVuSans.ttf"), os.path.join(mpl_ttf, "DejaVuSans-Bold.ttf")))
     for reg, bold in candidates:
         if os.path.isfile(reg):
             return reg, bold if os.path.isfile(bold) else reg
