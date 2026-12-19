@@ -28,7 +28,7 @@ if PROJECT_DIR not in sys.path:
 
 import reports
 from analytics import LocalAIAnalytics
-from app_logger import get_logger, read_recent_logs, setup_logging
+from app_logger import clear_logs, get_logger, read_recent_logs, setup_logging
 from branding import ensure_brand_assets
 from commerce import (
     CommerceService,
@@ -49,7 +49,7 @@ from finance import FinanceService, export_customer_statement_pdf
 from fx_live import FX_INTERVAL_LABELS, FX_SOURCES, LiveFXStream
 from integrations import IntegrationManager
 from models import APP_NAME, APP_SHORT_NAME, APP_VERSION, ROLE_ADMIN
-from thermal_printer import ThermalPrinterService, render_receipt_text
+from thermal_printer import PAPER_WIDTHS, PRINTER_MODES, ThermalPrinterService, render_receipt_text
 
 setup_logging()
 log = get_logger("web_api")
@@ -1019,10 +1019,48 @@ def api_forecast(_user: Dict[str, Any] = Depends(current_user)) -> Dict[str, Any
     return {"engine": s.ai.engine_label, "rows": s.ai.forecast_stock_depletion(30, 14)}
 
 
+class FxConfigIn(BaseModel):
+    live_enabled: bool = True
+    source: str = ""
+    interval_label: str = ""
+    usd_rate: Optional[float] = None
+    eur_rate: Optional[float] = None
+
+
 @app.get("/api/anomalies")
-def api_anomalies(_admin: Dict[str, Any] = Depends(require_admin)) -> Dict[str, Any]:
+def api_anomalies(
+    work_start: int = Query(default=8, ge=0, le=23),
+    work_end: int = Query(default=20, ge=1, le=24),
+    waste_pct: float = Query(default=12.0, gt=0, le=100),
+    _admin: Dict[str, Any] = Depends(require_admin),
+) -> Dict[str, Any]:
     s = get_svc()
-    return {"engine": s.ai.engine_label, "anomalies": s.ai.detect_anomalies()}
+    s.db.set_setting("work_start_hour", str(work_start))
+    s.db.set_setting("work_end_hour", str(work_end))
+    return {
+        "engine": s.ai.engine_label,
+        "work_start": work_start,
+        "work_end": work_end,
+        "waste_pct": waste_pct,
+        "anomalies": s.ai.detect_anomalies(work_start_hour=work_start, work_end_hour=work_end, waste_ratio_threshold=waste_pct / 100.0),
+    }
+
+
+@app.get("/api/admin/anomalies/export/{fmt}")
+def api_export_anomalies(
+    fmt: str,
+    work_start: int = Query(default=8),
+    work_end: int = Query(default=20),
+    waste_pct: float = Query(default=12.0),
+    _admin: Dict[str, Any] = Depends(require_admin),
+) -> Response:
+    s = get_svc()
+    anoms = s.ai.detect_anomalies(work_start_hour=work_start, work_end_hour=work_end, waste_ratio_threshold=waste_pct / 100.0)
+    hdrs = ["Önem", "Tür", "Tarih/Saat", "Kullanıcı", "Hedef", "Depo", "Miktar", "Ölçüm", "Neden"]
+    rows = [[a["severity"], a["anomaly_type"], a["date_time"], a["username"], a["target"], a["warehouse"], a["qty_text"], a["metric"], a["reason"]] for a in anoms]
+    if fmt == "pdf":
+        return _temp_file_response(".pdf", "yek_anomali_raporu.pdf", "application/pdf", lambda p: reports.export_table_report_pdf(p, s.db.get_company_name(), "AI Anomali Uyarıları", f"Toplam {len(rows)} uyarı", hdrs, rows))
+    return _temp_file_response(".xlsx", "yek_anomali_raporu.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", lambda p: reports.export_to_excel(p, f"{s.db.get_company_name()} — AI Anomali Uyarıları", hdrs, rows, "Anomaliler"))
 
 
 # ------------------------------------------------------------------
@@ -1061,19 +1099,122 @@ def api_admin_del_user(user_id: int, admin: Dict[str, Any] = Depends(require_adm
 
 
 @app.get("/api/admin/audit-logs")
-def api_admin_audit(q: str = Query(default=""), _admin: Dict[str, Any] = Depends(require_admin)) -> List[Dict[str, Any]]:
-    return get_svc().db.get_audit_logs("Tümü", "Tümü", q, limit=250)
+def api_admin_audit(
+    username: str = Query(default="Tümü"),
+    action_type: str = Query(default="Tümü"),
+    q: str = Query(default=""),
+    _admin: Dict[str, Any] = Depends(require_admin),
+) -> List[Dict[str, Any]]:
+    return get_svc().db.get_audit_logs(username, action_type, q, limit=300)
+
+
+@app.get("/api/admin/audit-logs/export/{fmt}")
+def api_admin_audit_export(
+    fmt: str,
+    username: str = Query(default="Tümü"),
+    action_type: str = Query(default="Tümü"),
+    q: str = Query(default=""),
+    _admin: Dict[str, Any] = Depends(require_admin),
+) -> Response:
+    s = get_svc()
+    logs = s.db.get_audit_logs(username, action_type, q, limit=500)
+    hdrs = ["Tarih", "Saat", "Kullanıcı", "Rol", "İşlem Türü", "Hedef", "Detay"]
+    rows = [[l["log_date"], l["log_time"], l["username"], l["user_role"], l["action_type"], l["target"], l["details"]] for l in logs]
+    if fmt == "csv":
+        return _temp_file_response(".csv", "yek_denetim_kayitlari.csv", "text/csv; charset=utf-8", lambda p: reports.export_to_csv(p, hdrs, rows))
+    return _temp_file_response(".xlsx", "yek_denetim_kayitlari.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", lambda p: reports.export_to_excel(p, f"{s.db.get_company_name()} — Denetim Kayıtları", hdrs, rows, "Denetim"))
 
 
 @app.get("/api/admin/settings")
 def api_admin_get_settings(_admin: Dict[str, Any] = Depends(require_admin)) -> Dict[str, Any]:
     s = get_svc()
+    db_sz = os.path.getsize(s.db.db_path) if os.path.isfile(s.db.db_path) else 0
     return {
         "company_name": s.db.get_company_name(),
         "default_critical_level": s.db.get_default_critical_level(),
+        "work_start_hour": int(s.db.get_setting("work_start_hour", "8") or "8"),
+        "work_end_hour": int(s.db.get_setting("work_end_hour", "20") or "20"),
         "rates": s.fx_stream.get_snapshot(),
         "fx_live_enabled": s.fx_stream.enabled,
+        "fx_source": s.fx_stream.source,
+        "fx_interval": s.fx_stream.interval_label,
+        "fx_sources": list(FX_SOURCES),
+        "fx_intervals": list(FX_INTERVAL_LABELS),
+        "printer_modes": list(PRINTER_MODES),
+        "paper_widths": list(PAPER_WIDTHS),
+        "db_path": s.db.db_path,
+        "db_size_kb": round(db_sz / 1024.0, 1),
     }
+
+
+@app.post("/api/admin/fx-config")
+def api_admin_fx_config(body: FxConfigIn, admin: Dict[str, Any] = Depends(require_admin)) -> Dict[str, Any]:
+    s = get_svc()
+    src = body.source if body.source in FX_SOURCES else s.fx_stream.source
+    iv = body.interval_label if body.interval_label in FX_INTERVAL_LABELS else s.fx_stream.interval_label
+    s.db.set_setting("fx_live_enabled", "1" if body.live_enabled else "0")
+    s.db.set_setting("fx_live_source", src)
+    s.db.set_setting("fx_live_interval", iv)
+    s.fx_stream.configure(body.live_enabled, src, iv)
+    if not body.live_enabled and body.usd_rate and body.eur_rate:
+        s.finance.update_exchange_rates(body.usd_rate, body.eur_rate, admin["u"], admin["r"])
+        s.fx_stream.set_manual_rates(body.usd_rate, body.eur_rate)
+    elif body.live_enabled:
+        try:
+            s.fx_stream.force_refresh()
+        except Exception:
+            pass
+    return {"ok": True, "rates": s.fx_stream.get_snapshot()}
+
+
+@app.post("/api/admin/restore")
+async def api_admin_restore(file: UploadFile = File(...), admin: Dict[str, Any] = Depends(require_admin)) -> Dict[str, Any]:
+    s = get_svc()
+    if not (file.filename or "").lower().endswith(".db"):
+        raise HTTPException(status_code=400, detail="Yalnızca geçerli bir SQLite .db yedek dosyası seçiniz.")
+    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".db")
+    try:
+        tmp.write(await file.read())
+        tmp.close()
+        s.db.restore_database(tmp.name, admin["u"], admin["r"])
+        return {"ok": True, "message": "Veritabanı yedekten başarıyla geri yüklendi."}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        try:
+            os.unlink(tmp.name)
+        except OSError:
+            pass
+
+
+@app.post("/api/admin/printer/test")
+def api_admin_printer_test(admin: Dict[str, Any] = Depends(require_admin)) -> Dict[str, Any]:
+    try:
+        ok, msg = get_svc().printer.print_test_page(admin["u"], admin["r"])
+        return {"ok": ok, "message": msg}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/admin/printer/drawer")
+def api_admin_printer_drawer(admin: Dict[str, Any] = Depends(require_admin)) -> Dict[str, Any]:
+    try:
+        ok, msg = get_svc().printer.open_cash_drawer(admin["u"], admin["r"])
+        return {"ok": ok, "message": msg}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/admin/efatura/test")
+def api_admin_efatura_test(_admin: Dict[str, Any] = Depends(require_admin)) -> Dict[str, Any]:
+    ok, msg = get_svc().integrations.test_efatura_connection()
+    return {"ok": ok, "message": msg}
+
+
+@app.post("/api/admin/logs/clear")
+def api_admin_logs_clear(_admin: Dict[str, Any] = Depends(require_admin)) -> Dict[str, Any]:
+    clear_logs()
+    return {"ok": True}
 
 
 @app.put("/api/admin/settings")

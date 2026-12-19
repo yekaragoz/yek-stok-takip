@@ -579,49 +579,220 @@ window.mpTest = async (plat) => { try { const r = await api("/api/marketplace/te
 renderAdmin = async function (tab = "usr") {
   if (!isAdmin()) { $("page-root").innerHTML = `<div class="card err-msg">Admin Paneli yalnızca yerel bilgisayardan (localhost) erişilebilir.</div>`; return; }
   const aq = $("aud-q")?.value?.trim() || "";
-  const [users, anoms, logs, st, hw] = await Promise.all([api("/api/admin/users"), api("/api/anomalies"), api(`/api/admin/audit-logs?q=${encodeURIComponent(aq)}`), api("/api/admin/settings"), api("/api/admin/hardware-api")]);
+  const au = $("aud-u")?.value || "Tümü";
+  const aa = $("aud-a")?.value || "Tümü";
+  const ws = Number($("ano-ws")?.value ?? (window._anoParams?.ws ?? 8));
+  const we = Number($("ano-we")?.value ?? (window._anoParams?.we ?? 20));
+  const wp = Number($("ano-wp")?.value ?? (window._anoParams?.wp ?? 12));
+  window._anoParams = { ws, we, wp };
+
+  const [users, anoms, logs, st, hw] = await Promise.all([
+    api("/api/admin/users"),
+    api(`/api/anomalies?work_start=${ws}&work_end=${we}&waste_pct=${wp}`),
+    api(`/api/admin/audit-logs?username=${encodeURIComponent(au)}&action_type=${encodeURIComponent(aa)}&q=${encodeURIComponent(aq)}`),
+    api("/api/admin/settings"),
+    api("/api/admin/hardware-api"),
+  ]);
   window._admUsers = users;
+  window._admHw = hw;
+  const anoList = anoms.anomalies || [];
+  const hiAno = anoList.filter((a) => a.severity === "Yüksek").length;
+  const actTypes = ["Tümü", "Giriş Yapıldı", "Çıkış Yapıldı", "Ürün Ekleme", "Ürün Güncelleme", "Ürün Silme", "Stok Hareketi", "POS Satış", "Satış İptal / İade", "Depo Transferi", "Satın Alma Siparişi", "Müşteri / Cari Yönetimi", "Tahsilat İşlemi", "Kullanıcı Yönetimi", "Ayar Güncelleme", "Kur Güncelleme", "Canlı Entegrasyon", "Termal Yazıcı / Donanım", "Veritabanı Yedekleme", "Veritabanı Geri Yükleme"];
+
   $("page-root").innerHTML = `
-    <div class="page-hdr"><div><h2>🛡️ Admin Paneli (Yalnızca Localhost)</h2><p>Kullanıcı yetkileri, AI anomali uyarıları, denetim kayıtları, canlı kur, yedekleme ve donanım/API ayarları</p></div></div>
-    <div class="tabs-bar">
-      ${[["usr", "👤 Kullanıcı Yönetimi"], ["ano", `🚨 Anomali Uyarıları (${(anoms.anomalies || []).length})`], ["aud", "📜 Denetim Kayıtları"], ["set", "⚙️ Ayarlar & Yedekleme"], ["hw", "🖨️ Donanım, Ağ & API"]].map(([k, l]) => `<button class="tab-pill ${tab === k ? "active" : ""}" onclick="renderAdmin('${k}')">${l}</button>`).join("")}
+    <div class="page-hdr">
+      <div><h2>🛡️ Admin Paneli (Yalnızca Localhost)</h2><p>Kullanıcı yetkileri, AI anomali tarama, denetim kayıtları, canlı kur, yedekleme/geri yükleme ve donanım/API</p></div>
+      <button class="btn btn-sm btn-ghost" onclick="renderAdmin('${tab}')">🔄 Yenile</button>
     </div>
+    <div class="tabs-bar">
+      ${[["usr", `👤 Kullanıcılar (${users.length})`], ["ano", `🚨 Anomali Uyarıları (${anoList.length})`], ["aud", `📜 Denetim Kayıtları (${logs.length})`], ["set", "⚙️ Ayarlar, Kur & Yedek"], ["hw", "🖨️ Donanım, Yazıcı & API"]].map(([k, l]) => `<button class="tab-pill ${tab === k ? "active" : ""}" onclick="renderAdmin('${k}')">${l}</button>`).join("")}
+    </div>
+
     ${tab === "usr" ? `
     <div class="card">
-      <form id="adm-usr" class="form-grid"><input id="au-u" placeholder="Kullanıcı Adı *" required /><input id="au-fn" placeholder="Ad Soyad *" required /><input id="au-p" type="password" placeholder="Şifre *" required /><select id="au-r"><option>Personel</option><option>Yönetici</option></select><button class="btn btn-success btn-sm" type="submit">➕ Ekle</button></form>
-      <div class="tbl-wrap mt10"><table><thead><tr><th>Kullanıcı</th><th>Ad Soyad</th><th>Rol</th><th>Durum</th><th>Son Giriş</th><th>İşlem</th></tr></thead><tbody>
-        ${users.map((u) => `<tr><td><b>${esc(u.username)}</b></td><td>${esc(u.full_name)}</td><td>${esc(u.role)}</td><td>${u.is_active ? "Aktif" : "Pasif"}</td><td>${esc(u.last_login)}</td><td class="row gap"><button class="btn btn-sm btn-ghost" onclick="editUser(${u.id})">✏️</button><button class="btn btn-sm btn-danger" onclick="delUser(${u.id})">🗑️</button></td></tr>`).join("")}
+      <div class="card-hdr"><h3>➕ Yeni Kullanıcı Oluştur</h3></div>
+      <form id="adm-usr" class="form-grid">
+        <input id="au-u" placeholder="Kullanıcı Adı (en az 3 krk) *" required />
+        <input id="au-fn" placeholder="Ad Soyad *" required />
+        <input id="au-p" type="password" placeholder="Şifre (en az 4 krk) *" required />
+        <select id="au-r"><option value="Personel">Personel</option><option value="Yönetici">Yönetici</option></select>
+        <button class="btn btn-success btn-sm" type="submit">➕ Kullanıcı Ekle</button>
+      </form>
+      <div class="tbl-wrap mt10"><table><thead><tr><th>Kullanıcı</th><th>Ad Soyad</th><th>Rol</th><th>Durum</th><th>Oluşturulma</th><th>Son Giriş</th><th>İşlemler</th></tr></thead><tbody>
+        ${users.map((u) => `<tr class="${u.is_active ? "" : "warn"}">
+          <td><b>${esc(u.username)}</b></td><td>${esc(u.full_name)}</td>
+          <td><span class="badge ${u.role === "Yönetici" ? "b-crit" : "b-ok"}">${esc(u.role)}</span></td>
+          <td>${u.is_active ? "🟢 Aktif" : "⚪ Pasif"}</td>
+          <td>${esc(u.created_at || "-")}</td><td>${esc(u.last_login || "-")}</td>
+          <td class="row gap">
+            <button class="btn btn-sm btn-primary" title="Düzenle / Şifre Değiştir" onclick="editUser(${u.id})">✏️ Düzenle</button>
+            <button class="btn btn-sm btn-warning" title="Aktif/Pasif Değiştir" onclick="toggleUserActive(${u.id})">${u.is_active ? "⏸ Pasif Yap" : "▶ Aktif Et"}</button>
+            <button class="btn btn-sm btn-danger" title="Sil" onclick="delUser(${u.id})">🗑️</button>
+          </td></tr>`).join("")}
       </tbody></table></div>
     </div>` : tab === "ano" ? `
-    <div class="card danger-border tbl-wrap"><table><thead><tr><th>Önem</th><th>Tür</th><th>Tarih</th><th>Kullanıcı</th><th>Hedef</th><th>Ölçüm</th><th>Tespit Nedeni</th></tr></thead><tbody>
-      ${(anoms.anomalies || []).map((a) => `<tr class="crit"><td><b>${esc(a.severity)}</b></td><td>${esc(a.anomaly_type)}</td><td>${esc(a.date_time)}</td><td>${esc(a.username)}</td><td>${esc(a.target)}</td><td>${esc(a.metric)}</td><td>${esc(a.reason)}</td></tr>`).join("") || `<tr><td colspan="7" class="muted center">✅ Olağandışı hareket tespit edilmedi.</td></tr>`}
+    <div class="card danger-border row gap">
+      <label class="muted">Mesai Başlangıç: <input id="ano-ws" type="number" min="0" max="23" value="${ws}" style="width:62px"/></label>
+      <label class="muted">Bitiş: <input id="ano-we" type="number" min="1" max="24" value="${we}" style="width:62px"/></label>
+      <label class="muted">Fire Eşiği (%): <input id="ano-wp" type="number" step="any" min="1" max="100" value="${wp}" style="width:68px"/></label>
+      <button class="btn btn-sm btn-danger" onclick="renderAdmin('ano')">🔍 Anomalileri Tara</button>
+      <a class="btn btn-sm btn-success" target="_blank" href="${dlUrl(`/api/admin/anomalies/export/xlsx?work_start=${ws}&work_end=${we}&waste_pct=${wp}`)}">📊 Excel</a>
+      <a class="btn btn-sm btn-primary" target="_blank" href="${dlUrl(`/api/admin/anomalies/export/pdf?work_start=${ws}&work_end=${we}&waste_pct=${wp}`)}">📄 PDF</a>
+    </div>
+    <div class="card"><b>${anoList.length ? `🚨 Toplam ${anoList.length} anomali (Yüksek Risk: ${hiAno} | Orta Risk: ${anoList.length - hiAno}) — Motor: ${esc(anoms.engine)}` : `✅ Olağandışı hareket tespit edilmedi (${ws}:00–${we}:00, Fire ≥%${wp}).`}</b></div>
+    <div class="card danger-border tbl-wrap"><table><thead><tr><th>Önem</th><th>Tür</th><th>Tarih/Saat</th><th>Kullanıcı</th><th>Hedef</th><th>Depo</th><th>Miktar</th><th>Ölçüm</th><th>Tespit Nedeni</th></tr></thead><tbody>
+      ${anoList.map((a) => `<tr class="crit"><td><b>${esc(a.severity)}</b></td><td>${esc(a.anomaly_type)}</td><td>${esc(a.date_time)}</td><td>${esc(a.username)}</td><td>${esc(a.target)}</td><td>${esc(a.warehouse)}</td><td>${esc(a.qty_text)}</td><td>${esc(a.metric)}</td><td>${esc(a.reason)}</td></tr>`).join("") || `<tr><td colspan="9" class="muted center">✅ Temiz — şüpheli işlem yok.</td></tr>`}
     </tbody></table></div>` : tab === "aud" ? `
-    <div class="card row gap"><input id="aud-q" class="grow" value="${esc(aq)}" placeholder="Denetim kayıtlarında hedef veya detay ara..." /><button class="btn btn-sm btn-primary" onclick="renderAdmin('aud')">🔍 Ara</button></div>
-    <div class="card tbl-wrap"><table><thead><tr><th>Tarih</th><th>Kullanıcı</th><th>Rol</th><th>İşlem</th><th>Hedef</th><th>Detay</th></tr></thead><tbody>
-      ${logs.slice(0, 100).map((l) => `<tr><td>${esc(l.log_date)} ${esc(String(l.log_time).slice(0, 5))}</td><td>${esc(l.username)}</td><td>${esc(l.user_role)}</td><td><b>${esc(l.action_type)}</b></td><td>${esc(l.target)}</td><td>${esc(l.details)}</td></tr>`).join("")}
+    <div class="card row gap">
+      <select id="aud-u" onchange="renderAdmin('aud')"><option value="Tümü">Kullanıcı: Tümü</option>${users.map((u) => `<option ${u.username === au ? "selected" : ""}>${esc(u.username)}</option>`).join("")}<option ${au === "sistem" ? "selected" : ""}>sistem</option></select>
+      <select id="aud-a" onchange="renderAdmin('aud')">${actTypes.map((a) => `<option ${a === aa ? "selected" : ""}>${esc(a)}</option>`).join("")}</select>
+      <input id="aud-q" class="grow" value="${esc(aq)}" placeholder="Hedef veya detay ara..." />
+      <button class="btn btn-sm btn-primary" onclick="renderAdmin('aud')">🔍 Filtrele</button>
+      <a class="btn btn-sm btn-success" target="_blank" href="${dlUrl(`/api/admin/audit-logs/export/xlsx?username=${encodeURIComponent(au)}&action_type=${encodeURIComponent(aa)}&q=${encodeURIComponent(aq)}`)}">📊 Excel</a>
+      <a class="btn btn-sm btn-teal" target="_blank" href="${dlUrl(`/api/admin/audit-logs/export/csv?username=${encodeURIComponent(au)}&action_type=${encodeURIComponent(aa)}&q=${encodeURIComponent(aq)}`)}">CSV</a>
+    </div>
+    <div class="card tbl-wrap"><table><thead><tr><th>Tarih/Saat</th><th>Kullanıcı</th><th>Rol</th><th>İşlem Türü</th><th>Hedef</th><th>Detay</th></tr></thead><tbody>
+      ${logs.slice(0, 150).map((l) => `<tr><td>${esc(l.log_date)} ${esc(String(l.log_time).slice(0, 5))}</td><td><b>${esc(l.username)}</b></td><td>${esc(l.user_role)}</td><td>${esc(l.action_type)}</td><td>${esc(l.target)}</td><td>${esc(l.details)}</td></tr>`).join("") || `<tr><td colspan="6" class="muted center">Kayıt bulunamadı.</td></tr>`}
     </tbody></table></div>` : tab === "set" ? `
     <div class="card">
-      <div class="card-hdr"><h3>Genel İşletme &amp; Canlı Döviz Kuru Ayarları</h3></div>
-      <form id="adm-set" class="form-grid"><input id="as-comp" value="${esc(st.company_name)}" /><input id="as-crit" type="number" value="${st.default_critical_level}" /><button class="btn btn-primary" type="submit">💾 Ayarları Kaydet</button></form>
-      <div class="row gap mt10"><input id="as-usd" type="number" step="any" value="${Number(st.rates.USD).toFixed(4)}" style="width:115px"/><input id="as-eur" type="number" step="any" value="${Number(st.rates.EUR).toFixed(4)}" style="width:115px"/><button class="btn btn-teal btn-sm" onclick="saveFx(false)">💾 Manuel Sabitle</button><button class="btn btn-success btn-sm" onclick="saveFx(true)">🟢 Canlı Akış Aç</button></div>
-      <div class="row gap mt10"><button class="btn btn-purple btn-sm" onclick="admDemo()">🚀 Zengin Demo Yükle</button><button class="btn btn-danger btn-sm" onclick="admReset()">🗑️ Veritabanını Sıfırla</button><a class="btn btn-success btn-sm" target="_blank" href="${dlUrl('/api/admin/backup-download')}">💾 DB Yedek İndir</a><button class="btn btn-ghost btn-sm" onclick="showAppLogs()">📋 Hata Günlüğü</button></div>
+      <div class="card-hdr"><h3>🏢 Genel İşletme Ayarları</h3></div>
+      <form id="adm-set" class="form-grid">
+        <input id="as-comp" value="${esc(st.company_name)}" placeholder="İşletme Adı *" required />
+        <input id="as-crit" type="number" min="0" value="${st.default_critical_level}" placeholder="Varsayılan Kritik Sınır" required />
+        <button class="btn btn-primary" type="submit">💾 Ayarları Kaydet</button>
+      </form>
+    </div>
+    <div class="card teal-border">
+      <div class="card-hdr"><h3>💱 Canlı Döviz Kuru Motoru (WebSocket + 6 Kaynak)</h3></div>
+      <div class="form-grid">
+        <label class="row gap" style="font-size:12.5px"><input id="fx-en" type="checkbox" ${st.fx_live_enabled ? "checked" : ""}/> Canlı Otomatik Güncelle</label>
+        <select id="fx-src">${(st.fx_sources || []).map((s) => `<option ${s === st.fx_source ? "selected" : ""}>${esc(s)}</option>`).join("")}</select>
+        <select id="fx-iv">${(st.fx_intervals || []).map((iv) => `<option ${iv === st.fx_interval ? "selected" : ""}>${esc(iv)}</option>`).join("")}</select>
+        <button class="btn btn-success btn-sm" onclick="applyFxCfg(true)">⚡ Canlı Ayarı Uygula &amp; Çek</button>
+      </div>
+      <div class="row gap mt10">
+        <label class="muted">1 USD (₺): <input id="as-usd" type="number" step="any" value="${Number(st.rates.USD).toFixed(4)}" style="width:110px"/></label>
+        <label class="muted">1 EUR (₺): <input id="as-eur" type="number" step="any" value="${Number(st.rates.EUR).toFixed(4)}" style="width:110px"/></label>
+        <button class="btn btn-teal btn-sm" onclick="applyFxCfg(false)">💾 Manuel Kur Sabitle</button>
+      </div>
+      <div class="muted mt6">Durum: <b>${st.rates.enabled ? (st.rates.connected ? "🟢 CANLI" : "🟡 BAĞLANIYOR") : "⚪ MANUEL"}</b> • Kaynak: ${esc(st.rates.source || "-")} • Saat: ${esc(st.rates.fetched_at || "-")} • Tik: #${st.rates.tick_count || 0}</div>
+    </div>
+    <div class="grid2">
+      <div class="card">
+        <div class="card-hdr"><h3>💾 SQLite Veritabanı Yedekleme &amp; Geri Yükleme</h3></div>
+        <div class="muted">Konum: ${esc(st.db_path || "-")} • Boyut: <b>${st.db_size_kb || 0} KB</b></div>
+        <div class="row gap mt10">
+          <a class="btn btn-success btn-sm" target="_blank" href="${dlUrl('/api/admin/backup-download')}">💾 Yedek İndir (.db)</a>
+          <button class="btn btn-warning btn-sm" onclick="$('db-restore-file').click()">♻️ Yedekten Geri Yükle</button>
+          <input id="db-restore-file" type="file" accept=".db" class="hidden" onchange="doRestoreDb(this)" />
+        </div>
+      </div>
+      <div class="card" style="border-color:var(--purple)">
+        <div class="card-hdr"><h3 style="color:var(--purple)">🎬 Sunum Demo Verisi &amp; Sıfırlama</h3></div>
+        <div class="muted">90 günlük satışlar, SKT/kritik/ölü stoklar, anomaliler ve cari bakiyeler tek tıkla oluşur.</div>
+        <div class="row gap mt10">
+          <button class="btn btn-purple btn-sm" onclick="admDemoPro()">🚀 Zengin Demo Yükle</button>
+          <button class="btn btn-danger btn-sm" onclick="admResetPro()">🗑️ Veritabanını Sıfırla</button>
+        </div>
+      </div>
     </div>` : `
     <div class="card teal-border">
-      <div class="card-hdr"><h3>🖨️ Termal Yazıcı &amp; 🌐 Canlı API Ayarları</h3></div>
-      <form id="hw-form" class="form-grid">
-        <input id="hw-host" value="${esc(hw.printer.host)}" placeholder="Termal Yazıcı IP" />
+      <div class="card-hdr"><h3>🖨️ Termal Fiş Yazıcı (58/80mm ESC/POS) &amp; Kasa Çekmecesi</h3></div>
+      <form id="hw-pr-form" class="form-grid">
+        <select id="hw-pmode">${(st.printer_modes || []).map((m) => `<option ${m === hw.printer.mode ? "selected" : ""}>${esc(m)}</option>`).join("")}</select>
+        <select id="hw-ppaper">${(st.paper_widths || []).map((p) => `<option ${p === hw.printer.paper_width ? "selected" : ""}>${esc(p)}</option>`).join("")}</select>
+        <input id="hw-host" value="${esc(hw.printer.host)}" placeholder="Yazıcı IP (192.168.1.100)" />
         <input id="hw-port" type="number" value="${hw.printer.port}" placeholder="Port (9100)" />
+        <input id="hw-com" value="${esc(hw.printer.com_port || "COM3")}" placeholder="COM Port" />
+        <label class="row gap" style="font-size:12px"><input id="hw-cut" type="checkbox" ${hw.printer.auto_cut ? "checked" : ""}/> Otomatik Kes</label>
+        <label class="row gap" style="font-size:12px"><input id="hw-drw" type="checkbox" ${hw.printer.open_drawer ? "checked" : ""}/> Satışta Çekmece Aç</label>
+        <button class="btn btn-teal btn-sm" type="submit">💾 Yazıcıyı Kaydet</button>
+      </form>
+      <div class="row gap mt10">
+        <button class="btn btn-primary btn-sm" onclick="admHwAct('/api/admin/printer/test')">🖨️ Test Fişi Yazdır</button>
+        <button class="btn btn-warning btn-sm" onclick="admHwAct('/api/admin/printer/drawer')">💵 Kasa Çekmecesi Aç</button>
+      </div>
+    </div>
+    <div class="card" style="border-color:var(--primary)">
+      <div class="card-hdr"><h3>🌐 Canlı Pazaryeri (Trendyol / Hepsiburada) &amp; e-Fatura Entegratör API</h3></div>
+      <form id="hw-api-form" class="form-grid">
         <input id="hw-tysid" value="${esc(hw.integrations.ty_seller_id)}" placeholder="Trendyol Seller ID" />
         <input id="hw-tykey" value="${esc(hw.integrations.ty_api_key)}" placeholder="Trendyol API Key" />
+        <input id="hw-tysec" type="password" value="${esc(hw.integrations.ty_api_secret)}" placeholder="Trendyol API Secret" />
+        <label class="row gap" style="font-size:12px"><input id="hw-tylive" type="checkbox" ${hw.integrations.ty_live ? "checked" : ""}/> Trendyol Canlı</label>
+        <input id="hw-hbmid" value="${esc(hw.integrations.hb_merchant_id)}" placeholder="Hepsiburada Merchant ID" />
+        <input id="hw-hbusr" value="${esc(hw.integrations.hb_username)}" placeholder="HB Kullanıcı Adı" />
+        <input id="hw-hbpwd" type="password" value="${esc(hw.integrations.hb_password)}" placeholder="HB Şifre" />
+        <label class="row gap" style="font-size:12px"><input id="hw-hblive" type="checkbox" ${hw.integrations.hb_live ? "checked" : ""}/> HB Canlı</label>
         <input id="hw-efurl" value="${esc(hw.integrations.efat_url)}" placeholder="e-Fatura Entegratör URL" />
-        <button class="btn btn-teal" type="submit">💾 Donanım &amp; API Kaydet</button>
+        <input id="hw-eftok" type="password" value="${esc(hw.integrations.efat_token)}" placeholder="e-Fatura Bearer Token" />
+        <label class="row gap" style="font-size:12px"><input id="hw-eftest" type="checkbox" ${hw.integrations.efat_test_mode ? "checked" : ""}/> e-Fatura Test/Taslak</label>
+        <button class="btn btn-primary btn-sm" type="submit">💾 API Ayarlarını Kaydet</button>
       </form>
+      <div class="row gap mt10">
+        <button class="btn btn-warning btn-sm" onclick="mpTest('Trendyol')">🔌 Trendyol Test</button>
+        <button class="btn btn-purple btn-sm" onclick="mpTest('Hepsiburada')">🔌 HB Test</button>
+        <button class="btn btn-teal btn-sm" onclick="admHwAct('/api/admin/efatura/test')">🔌 e-Fatura Test</button>
+        <button class="btn btn-ghost btn-sm" onclick="showAppLogs()">📋 Hata Günlüğü (app.log)</button>
+        <button class="btn btn-danger btn-sm" onclick="admClearLogs()">🗑️ Günlüğü Temizle</button>
+      </div>
     </div>`}`;
 
-  $("adm-set")?.addEventListener("submit", async (e) => { e.preventDefault(); await api("/api/admin/settings", { method: "PUT", body: JSON.stringify({ company_name: $("as-comp").value, default_critical_level: Number($("as-crit").value || 10) }) }); $("sb-company").textContent = $("as-comp").value; toast("✅ Ayarlar kaydedildi."); });
-  $("adm-usr")?.addEventListener("submit", async (e) => { e.preventDefault(); await api("/api/admin/users", { method: "POST", body: JSON.stringify({ username: $("au-u").value, full_name: $("au-fn").value, password: $("au-p").value, role: $("au-r").value }) }); toast("✅ Kullanıcı eklendi."); renderAdmin("usr"); });
-  $("hw-form")?.addEventListener("submit", async (e) => { e.preventDefault(); await api("/api/admin/hardware-api", { method: "PUT", body: JSON.stringify({ printer: { ...hw.printer, host: $("hw-host").value, port: Number($("hw-port").value || 9100) }, integrations: { ...hw.integrations, ty_seller_id: $("hw-tysid").value, ty_api_key: $("hw-tykey").value, efat_url: $("hw-efurl").value } }) }); toast("✅ Donanım & API ayarları kaydedildi."); });
+  $("aud-q")?.addEventListener("keydown", (e) => { if (e.key === "Enter") renderAdmin("aud"); });
+  $("adm-set")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await api("/api/admin/settings", { method: "PUT", body: JSON.stringify({ company_name: $("as-comp").value, default_critical_level: Number($("as-crit").value || 10) }) });
+      $("sb-company").textContent = $("as-comp").value;
+      if ($("tb-info")) $("tb-info").textContent = `${$("as-comp").value} • ${USER.full_name}`;
+      toast("✅ Genel ayarlar kaydedildi."); renderAdmin("set");
+    } catch (err) { toast(err.message); }
+  });
+  $("adm-usr")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await api("/api/admin/users", { method: "POST", body: JSON.stringify({ username: $("au-u").value, full_name: $("au-fn").value, password: $("au-p").value, role: $("au-r").value }) });
+      toast("✅ Yeni kullanıcı eklendi."); renderAdmin("usr");
+    } catch (err) { toast(err.message); }
+  });
+  $("hw-pr-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await api("/api/admin/hardware-api", { method: "PUT", body: JSON.stringify({ printer: { ...hw.printer, mode: $("hw-pmode").value, paper_width: $("hw-ppaper").value, host: $("hw-host").value, port: Number($("hw-port").value || 9100), com_port: $("hw-com").value, auto_cut: $("hw-cut").checked, open_drawer: $("hw-drw").checked } }) });
+      toast("✅ Termal yazıcı ayarları kaydedildi.");
+    } catch (err) { toast(err.message); }
+  });
+  $("hw-api-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await api("/api/admin/hardware-api", { method: "PUT", body: JSON.stringify({ integrations: { ...hw.integrations, ty_seller_id: $("hw-tysid").value, ty_api_key: $("hw-tykey").value, ty_api_secret: $("hw-tysec").value, ty_live: $("hw-tylive").checked, hb_merchant_id: $("hw-hbmid").value, hb_username: $("hw-hbusr").value, hb_password: $("hw-hbpwd").value, hb_live: $("hw-hblive").checked, efat_url: $("hw-efurl").value, efat_token: $("hw-eftok").value, efat_test_mode: $("hw-eftest").checked } }) });
+      toast("✅ Canlı API ayarları kaydedildi.");
+    } catch (err) { toast(err.message); }
+  });
 };
+
+window.toggleUserActive = async (id) => {
+  const u = (window._admUsers || []).find((x) => x.id === id); if (!u) return;
+  try {
+    await api(`/api/admin/users/${id}`, { method: "PUT", body: JSON.stringify({ full_name: u.full_name, role: u.role, new_password: "", is_active: !u.is_active }) });
+    toast(u.is_active ? "Kullanıcı pasif yapıldı." : "Kullanıcı aktif edildi."); renderAdmin("usr");
+  } catch (err) { toast(err.message); }
+};
+window.applyFxCfg = async (live) => {
+  try {
+    const r = await api("/api/admin/fx-config", { method: "POST", body: JSON.stringify({ live_enabled: live ? $("fx-en").checked : false, source: $("fx-src").value, interval_label: $("fx-iv").value, usd_rate: Number($("as-usd").value), eur_rate: Number($("as-eur").value) }) });
+    paintFx(r.rates); toast(live ? "🟢 Canlı kur ayarları uygulandı." : "💾 Manuel kur sabitlendi."); renderAdmin("set");
+  } catch (err) { toast(err.message); }
+};
+window.doRestoreDb = async (inp) => {
+  if (!inp.files.length) return;
+  if (!confirm("Mevcut veriler seçilen .db yedeği ile değiştirilecek. Devam edilsin mi?")) { inp.value = ""; return; }
+  try { const r = await apiUpload("/api/admin/restore", inp.files[0]); inp.value = ""; toast("✅ " + r.message); renderAdmin("set"); } catch (err) { inp.value = ""; toast(err.message); }
+};
+window.admDemoPro = async () => { if (!confirm("Zengin 90 günlük demo verisi yüklensin mi?")) return; try { const r = await api("/api/admin/demo", { method: "POST" }); toast(`🚀 Demo yüklendi (${r.stats.products} ürün, ${r.stats.movements} hareket)`); renderAdmin("set"); } catch (e) { toast(e.message); } };
+window.admResetPro = async () => { if (!confirm("Tüm stok/hareket/cari kayıtları sıfırlansın mı?")) return; try { await api("/api/admin/reset", { method: "POST" }); toast("Veritabanı sıfırlandı."); renderAdmin("set"); } catch (e) { toast(e.message); } };
+window.admHwAct = async (ep) => { try { const r = await api(ep, { method: "POST" }); toast(r.message || "Tamamlandı."); } catch (e) { toast(e.message); } };
+window.admClearLogs = async () => { if (!confirm("Sistem günlüğü temizlensin mi?")) return; try { await api("/api/admin/logs/clear", { method: "POST" }); toast("🗑️ Günlük temizlendi."); } catch (e) { toast(e.message); } };
 window.editUser = (id) => {
   const u = (window._admUsers || []).find((x) => x.id === id); if (!u) return;
   openModal(`✏️ Kullanıcı Düzenle — ${u.username}`, `<form id="eu-f" class="form-grid"><input id="eu-fn" value="${esc(u.full_name)}" required/><select id="eu-r"><option ${u.role === "Personel" ? "selected" : ""}>Personel</option><option ${u.role === "Yönetici" ? "selected" : ""}>Yönetici</option></select><input id="eu-p" type="password" placeholder="Yeni Şifre (boş=değişmez)"/><label class="row gap"><input id="eu-a" type="checkbox" ${u.is_active ? "checked" : ""}/> Aktif</label><button class="btn btn-primary" type="submit">Kaydet</button></form>`);

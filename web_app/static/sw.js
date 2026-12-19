@@ -1,5 +1,5 @@
-const CACHE_NAME = "yek-stok-pwa-v5";
-const STATIC_ASSETS = ["/", "/static/style.css", "/static/app.js", "/static/pages_pro.js", "/manifest.json", "/assets/yek_logo_256.png"];
+const CACHE_NAME = "yek-stok-pwa-v6";
+const STATIC_ASSETS = ["/", "/static/style.css", "/static/app.js", "/static/pages_pro.js", "/manifest.json", "/assets/yek_logo_256.png", "/assets/hero_banner.png"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE_NAME).then((c) => c.addAll(STATIC_ASSETS)).catch(() => {}));

@@ -210,37 +210,92 @@ function svgBars(items, color = "#3b82f6") {
   }).join("");
 }
 
-// === 1. ANA PANEL (Python Masaüstü Düzeni Birebir) ===
+// SVG Halka Grafik (Stok Sağlık Dağılımı)
+function svgHealthDonut(totalTypes, critCount, expCount) {
+  const safe = Math.max(0, Number(totalTypes || 0) - Number(critCount || 0));
+  const crit = Math.max(0, Number(critCount || 0));
+  const exp = Math.max(0, Number(expCount || 0));
+  const sum = Math.max(1, safe + crit + exp);
+  const R = 52, C = 2 * Math.PI * R;
+  const segs = [
+    { v: safe, col: "#22C55E", lbl: "Sağlıklı" },
+    { v: crit, col: "#EF4444", lbl: "Kritik Stok" },
+    { v: exp, col: "#F59E0B", lbl: "SKT Uyarısı" },
+  ];
+  let off = 0;
+  const circles = segs.map((s) => {
+    const len = (s.v / sum) * C;
+    const el = `<circle cx="70" cy="70" r="${R}" fill="none" stroke="${s.col}" stroke-width="16" stroke-dasharray="${len.toFixed(1)} ${(C - len).toFixed(1)}" stroke-dashoffset="${(-off).toFixed(1)}" transform="rotate(-90 70 70)"/>`;
+    off += len;
+    return el;
+  }).join("");
+  const healthPct = Math.round((safe / Math.max(1, Number(totalTypes || 1))) * 100);
+  return `<div class="row gap" style="justify-content:center;padding:8px 0">
+    <svg width="140" height="140" viewBox="0 0 140 140">
+      <circle cx="70" cy="70" r="${R}" fill="none" stroke="var(--surface-alt)" stroke-width="16"/>
+      ${circles}
+      <text x="70" y="67" text-anchor="middle" fill="var(--text)" font-size="20" font-weight="800">%${healthPct}</text>
+      <text x="70" y="84" text-anchor="middle" fill="var(--muted)" font-size="10">Stok Sağlığı</text>
+    </svg>
+    <div style="display:flex;flex-direction:column;gap:8px;font-size:12px">
+      <div><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#22C55E;margin-right:6px"></span>Sağlıklı Ürün: <b>${safe}</b></div>
+      <div><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#EF4444;margin-right:6px"></span>Kritik Stok: <b>${crit}</b></div>
+      <div><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#F59E0B;margin-right:6px"></span>SKT Yaklaşan: <b>${exp}</b></div>
+    </div>
+  </div>`;
+}
+
+// === 1. ANA PANEL (Görsel Hero Banner + 5 KPI + Halka/Bar/Çizgi Grafikler + SKT) ===
 async function renderDashboard() {
   const d = await api("/api/dashboard");
   paintFx(d.rates); ALERTS_CACHE = d.alerts || []; $("notif-cnt").textContent = d.alert_count || 0;
   const s = d.stats;
   $("page-root").innerHTML = `
-    <div class="page-hdr">
-      <div><h2>Ana Panel</h2><p>Gerçek zamanlı envanter, kâr-zarar, kritik stok ve SKT uyarı özeti</p></div>
-      <button class="btn btn-primary btn-sm" onclick="goPage('dashboard')">🔄 Yenile</button>
+    <div class="hero-banner">
+      <img src="/assets/hero_banner.png" alt="" class="hero-banner-bg" onerror="this.style.display='none'" />
+      <div class="hero-overlay">
+        <div class="hero-left">
+          <img src="/assets/yek_logo_256.png" alt="YEK" class="hero-logo" />
+          <div>
+            <h2 class="hero-title">${esc(d.company || "Yusuf Efe Karagöz'ün Stok Takip Programı")}</h2>
+            <p class="hero-sub">Hoş geldin, <b>${esc(USER?.full_name || "Kullanıcı")}</b> • Gerçek zamanlı envanter, canlı döviz kurları ve yapay zeka stok analizi</p>
+            <div class="hero-badges">
+              <span class="hero-pill">🟢 Canlı USD: ${Number(d.rates?.USD || 0).toFixed(4)} ₺</span>
+              <span class="hero-pill">💶 Canlı EUR: ${Number(d.rates?.EUR || 0).toFixed(4)} ₺</span>
+              <span class="hero-pill">🔔 ${d.alert_count || 0} Aktif Uyarı</span>
+            </div>
+          </div>
+        </div>
+        <div class="hero-actions">
+          <button class="qa-btn" onclick="goPage('pos')">💳 Hızlı Satış POS</button>
+          <button class="qa-btn" onclick="goPage('products')">📦 Ürün Yönetimi</button>
+          <button class="qa-btn" onclick="goPage('quick')">⚡ Barkod Okut</button>
+          <button class="qa-btn" onclick="goPage('forecast')">🤖 AI Tahmin</button>
+        </div>
+      </div>
     </div>
     <div class="kpi-grid">
-      <div class="kpi"><span>Ürün Çeşidi</span><strong>${s.total_types}</strong></div>
-      <div class="kpi teal"><span>Toplam Stok</span><strong>${fmtQ(s.total_qty)}</strong></div>
-      <div class="kpi purple"><span>Stok Maliyet Değeri</span><strong>${fmtTL(s.total_cost)}</strong></div>
-      <div class="kpi success"><span>Net Kâr (Fire/İade Düş.)</span><strong>${fmtTL(s.realized_net_profit)}</strong></div>
-      <div class="kpi danger"><span>Kritik / SKT Uyarısı</span><strong>${s.critical_count} Kritik | ${s.expiring_count} SKT</strong></div>
+      <div class="kpi"><span>📦 Ürün Çeşidi</span><strong>${s.total_types}</strong></div>
+      <div class="kpi teal"><span>📊 Toplam Stok</span><strong>${fmtQ(s.total_qty)}</strong></div>
+      <div class="kpi purple"><span>💰 Stok Maliyet Değeri</span><strong>${fmtTL(s.total_cost)}</strong></div>
+      <div class="kpi success"><span>📈 Net Kâr (Fire/İade Düş.)</span><strong>${fmtTL(s.realized_net_profit)}</strong></div>
+      <div class="kpi danger"><span>🚨 Kritik / SKT Uyarısı</span><strong>${s.critical_count} Kritik | ${s.expiring_count} SKT</strong></div>
+    </div>
+    <div class="grid3">
+      <div class="card"><div class="card-hdr"><h3>🎯 Envanter Sağlık Durumu</h3></div>${svgHealthDonut(s.total_types, s.critical_count, s.expiring_count)}</div>
+      <div class="card"><div class="card-hdr"><h3>📊 Kategori Bazlı Stok Dağılımı</h3></div>${svgVerticalBars(d.category_dist)}</div>
+      <div class="card">
+        <div class="card-hdr"><h3>📈 Aylık Giriş-Çıkış Trendi</h3></div>
+        ${svgMonthlyTrend(d.monthly_labels, d.monthly_in, d.monthly_out)}
+        <div class="card-hdr mt10"><h3>🔥 En Çok Hareket Görenler</h3></div>
+        ${svgBars(d.top_moving, "#3B82F6")}
+      </div>
     </div>
     <div class="card warn-border">
-      <div class="card-hdr"><h3 style="color:var(--warning)">⏰ SKT (Son Kullanma Tarihi) Uyarıları (30 Gün İçinde Dolacak veya Geçmiş Ürünler)</h3></div>
+      <div class="card-hdr"><h3 style="color:var(--warning)">⏰ SKT (Son Kullanma Tarihi) Uyarıları (30 Gün İçinde Dolacak veya Geçmiş Ürünler)</h3><button class="btn btn-sm btn-ghost" onclick="goPage('dashboard')">🔄 Yenile</button></div>
       <div class="tbl-wrap"><table><thead><tr><th>SKU</th><th>Ürün Adı</th><th>Parti / Lot No</th><th>SKT</th><th>Stok</th><th>SKT Durumu</th></tr></thead><tbody>
         ${(d.expiring_items || []).map((i) => `<tr class="${i.days_left <= 0 ? "crit" : "warn"}"><td>${esc(i.sku)}</td><td>${esc(i.name)}</td><td>${esc(i.lot_number || "-")}</td><td>${esc(i.expiry_date)}</td><td>${fmtQ(i.quantity)} ${esc(i.unit)}</td><td>${esc(i.expiry_status)}</td></tr>`).join("") || `<tr><td colspan="6" class="muted center">30 gün içinde SKT uyarısı bulunan ürün yok.</td></tr>`}
       </tbody></table></div>
-    </div>
-    <div class="grid2">
-      <div class="card"><div class="card-hdr"><h3>Kategori Bazlı Stok Dağılımı</h3></div>${svgVerticalBars(d.category_dist)}</div>
-      <div class="card">
-        <div class="card-hdr"><h3>Aylık Giriş-Çıkış Trendi</h3></div>
-        ${svgMonthlyTrend(d.monthly_labels, d.monthly_in, d.monthly_out)}
-        <div class="card-hdr mt10"><h3>En Çok Hareket Gören Ürünler</h3></div>
-        ${svgBars(d.top_moving, "#3B82F6")}
-      </div>
     </div>`;
 }
 
