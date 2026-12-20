@@ -38,6 +38,7 @@ from models import (
     hash_password,
     is_critical_stock,
     turkish_lower,
+    validate_tc_kimlik,
     verify_password,
 )
 
@@ -250,8 +251,11 @@ class DatabaseManager:
         self._ensure_columns(conn, "users", [
             ("role", "TEXT NOT NULL DEFAULT 'Personel'"), ("is_active", "INTEGER NOT NULL DEFAULT 1"),
             ("created_at", "TEXT NOT NULL DEFAULT ''"), ("last_login", "TEXT NOT NULL DEFAULT '-'"),
+            ("tc_no", "TEXT NOT NULL DEFAULT ''"), ("email", "TEXT NOT NULL DEFAULT ''"),
+            ("phone", "TEXT NOT NULL DEFAULT ''"), ("company_name", "TEXT NOT NULL DEFAULT ''"),
+            ("company_address", "TEXT NOT NULL DEFAULT ''"), ("company_description", "TEXT NOT NULL DEFAULT ''"),
         ])
-        conn.execute("UPDATE users SET role = ? WHERE LOWER(username) = 'admin' AND role != ?", (ROLE_ADMIN, ROLE_ADMIN))
+        conn.execute("UPDATE users SET role = ? WHERE LOWER(username) IN ('admin', ?) AND role != ?", (ROLE_ADMIN, DEFAULT_ADMIN_USER.lower(), ROLE_ADMIN))
 
         p_added = self._ensure_columns(conn, "products", [
             ("sku", "TEXT NOT NULL DEFAULT ''"), ("brand", "TEXT NOT NULL DEFAULT ''"),
@@ -325,14 +329,22 @@ class DatabaseManager:
             f"UPDATE app_meta SET value = ? WHERE key = 'company_name' AND (TRIM(value) = '' OR value IN ({placeholders}))",
             (DEFAULT_COMPANY_NAME, *LEGACY_COMPANY_NAMES),
         )
-        for uname, pwd, fname, role in (
-            (DEFAULT_ADMIN_USER, DEFAULT_ADMIN_PASS, "Sistem Yöneticisi", ROLE_ADMIN),
-            (DEFAULT_STAFF_USER, DEFAULT_STAFF_PASS, "Depo Personeli", ROLE_STAFF),
+        # Eski güvensiz varsayılan hesapları (admin/1234 ve personel/1234) yeni güvenli hesaplara taşı
+        for old_u, new_u, new_p, new_fn, new_role in (
+            ("admin", DEFAULT_ADMIN_USER, DEFAULT_ADMIN_PASS, "Yusuf Efe Karagöz", ROLE_ADMIN),
+            ("personel", DEFAULT_STAFF_USER, DEFAULT_STAFF_PASS, "Depo Personeli", ROLE_STAFF),
         ):
-            if conn.execute("SELECT COUNT(*) FROM users WHERE LOWER(username) = ?", (uname,)).fetchone()[0] == 0:
+            old_row = conn.execute("SELECT id, password_hash FROM users WHERE LOWER(username) = ?", (old_u,)).fetchone()
+            new_exists = conn.execute("SELECT 1 FROM users WHERE LOWER(username) = ?", (new_u.lower(),)).fetchone()
+            if old_row and not new_exists and verify_password("1234", old_row["password_hash"]):
+                conn.execute(
+                    "UPDATE users SET username = ?, password_hash = ?, full_name = ?, role = ?, is_active = 1 WHERE id = ?",
+                    (new_u, hash_password(new_p), new_fn, new_role, old_row["id"]),
+                )
+            elif not new_exists:
                 conn.execute(
                     "INSERT INTO users (username, password_hash, full_name, role, is_active, created_at, last_login) VALUES (?, ?, ?, ?, 1, ?, '-')",
-                    (uname, hash_password(pwd), fname, role, now_str),
+                    (new_u, hash_password(new_p), new_fn, new_role, now_str),
                 )
         if conn.execute("SELECT COUNT(*) FROM products").fetchone()[0] > 0:
             return
@@ -560,10 +572,93 @@ class DatabaseManager:
             self._log_audit_conn(conn, user["username"], user["role"], "Giriş Yapıldı", user["username"], f"{user['full_name']} oturum açtı.")
             return user, ""
 
+    def authenticate_demo_role(self, demo_role: str) -> Tuple[Optional[Dict[str, Any]], str]:
+        """Vitrin modu için şifreyi istemciye açmadan sunucu taraflı güvenli demo hesabı oturumu başlatır."""
+        role_key = str(demo_role or "").strip().lower()
+        if role_key in ("admin", "yönetici", "yonetici"):
+            target_user, target_role = DEFAULT_ADMIN_USER, ROLE_ADMIN
+        elif role_key in ("staff", "personel"):
+            target_user, target_role = DEFAULT_STAFF_USER, ROLE_STAFF
+        else:
+            return None, "Geçersiz demo rolü seçildi."
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM users WHERE LOWER(username) = LOWER(?) AND is_active = 1", (target_user,)).fetchone()
+            if not row:
+                row = conn.execute("SELECT * FROM users WHERE role = ? AND is_active = 1 ORDER BY id ASC LIMIT 1", (target_role,)).fetchone()
+            if not row:
+                return None, f"Aktif demo hesabı ({target_role}) bulunamadı."
+            _, _, now_str = self._now_parts()
+            conn.execute("UPDATE users SET last_login = ? WHERE id = ?", (now_str, row["id"]))
+            user = dict(row); user["last_login"] = now_str
+            self._log_audit_conn(conn, user["username"], user["role"], "Demo Girişi", user["username"], f"Vitrin modu tek tıkla {target_role} demosu açıldı.")
+            return user, ""
+
     def get_users(self, actor_role: str) -> List[Dict[str, Any]]:
         self._require_admin(actor_role, "Kullanıcı listesi")
         with self._connect() as conn:
-            return [dict(r) for r in conn.execute("SELECT id, username, full_name, role, is_active, created_at, last_login FROM users ORDER BY id ASC").fetchall()]
+            return [dict(r) for r in conn.execute(
+                """SELECT id, username, full_name, role, is_active, created_at, last_login,
+                   tc_no, email, phone, company_name, company_address, company_description
+                   FROM users ORDER BY id ASC"""
+            ).fetchall()]
+
+    def register_user(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """Yeni kurumsal üye kaydı oluşturur (tüm kimlik ve şirket alanları zorunludur; rol daima Personel atanır)."""
+        import re as _re
+
+        uname = str(data.get("username", "")).strip()
+        pwd = str(data.get("password", ""))
+        pwd2 = str(data.get("password_confirm", pwd))
+        fname = str(data.get("full_name", "")).strip()
+        tc_raw = str(data.get("tc_no", "")).strip()
+        email = str(data.get("email", "")).strip().lower()
+        phone = str(data.get("phone", "")).strip()
+        comp_name = str(data.get("company_name", "")).strip()
+        comp_addr = str(data.get("company_address", "")).strip()
+        comp_desc = str(data.get("company_description", "")).strip()
+
+        if len(fname) < 3:
+            raise ValueError("Ad Soyad zorunludur (en az 3 karakter).")
+        tc = validate_tc_kimlik(tc_raw)
+        if not email or not _re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
+            raise ValueError("Geçerli bir e-posta adresi giriniz (zorunlu).")
+        phone_digits = "".join(ch for ch in phone if ch.isdigit())
+        if len(phone_digits) < 10:
+            raise ValueError("Geçerli bir telefon numarası giriniz (en az 10 rakam, zorunlu).")
+        if len(uname) < 3 or " " in uname:
+            raise ValueError("Kullanıcı adı en az 3 karakter olmalı ve boşluk içermemelidir.")
+        if len(pwd) < 6:
+            raise ValueError("Şifre güvenliği için en az 6 karakter giriniz.")
+        if pwd != pwd2:
+            raise ValueError("Girilen şifreler birbiriyle eşleşmiyor.")
+        if len(comp_name) < 2:
+            raise ValueError("Şirket / İşletme adı zorunludur (en az 2 karakter).")
+        if len(comp_addr) < 5:
+            raise ValueError("Şirket adresi zorunludur (en az 5 karakter).")
+        if len(comp_desc) < 5:
+            raise ValueError("Şirket tarifi / faaliyet alanı zorunludur (en az 5 karakter).")
+
+        _, _, now_str = self._now_parts()
+        with self._connect() as conn:
+            if conn.execute("SELECT 1 FROM users WHERE LOWER(username) = LOWER(?)", (uname,)).fetchone():
+                raise ValueError(f"'{uname}' kullanıcı adı zaten kayıtlı.")
+            if conn.execute("SELECT 1 FROM users WHERE LOWER(email) = LOWER(?)", (email,)).fetchone():
+                raise ValueError(f"'{email}' e-posta adresi ile zaten kayıt mevcut.")
+            if conn.execute("SELECT 1 FROM users WHERE tc_no = ?", (tc,)).fetchone():
+                raise ValueError("Bu TC Kimlik Numarası ile daha önce kayıt yapılmış.")
+
+            uid = conn.execute(
+                """INSERT INTO users (username, password_hash, full_name, role, is_active, created_at, last_login,
+                   tc_no, email, phone, company_name, company_address, company_description)
+                   VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (uname, hash_password(pwd), fname, ROLE_STAFF, now_str, now_str, tc, email, phone, comp_name, comp_addr, comp_desc),
+            ).lastrowid
+            self._log_audit_conn(
+                conn, uname, ROLE_STAFF, "Yeni Kayıt", comp_name,
+                f"Ad: {fname} | TC: {tc[:3]}***** {tc[-2:]} | E-posta: {email} | Tel: {phone}",
+            )
+            row = conn.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
+            return dict(row)
 
     def add_user(self, username: str, password: str, full_name: str, role: str, actor_user: str, actor_role: str) -> int:
         self._require_admin(actor_role, "Kullanıcı ekleme")

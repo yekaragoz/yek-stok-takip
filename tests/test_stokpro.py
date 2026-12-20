@@ -210,17 +210,83 @@ class StokProTestSuite(unittest.TestCase):
 
     def test_07_yek_branding_assets_and_legacy_name_migration(self) -> None:
         from branding import ensure_brand_assets
-        from models import APP_NAME
+        from models import APP_DEVELOPER_FOOTER, APP_NAME, APP_SHORT_NAME
 
-        self.assertEqual(APP_NAME, "Yusuf Efe Karagöz'ün Stok Takip Programı")
+        self.assertEqual(APP_NAME, "YEK ERP | Akıllı Stok, POS ve Cari Yönetim Sistemi")
+        self.assertEqual(APP_SHORT_NAME, "YEK ERP")
+        self.assertEqual(APP_DEVELOPER_FOOTER, "Geliştirici: Yusuf Efe Karagöz")
         assets = ensure_brand_assets()
         self.assertTrue(os.path.isfile(assets["png"]))
         self.assertTrue(os.path.isfile(assets["ico"]))
 
-        # Eski varsayılan 'StokPro Kurumsal' adı açılışta otomatik yeni ada taşınmalı
-        self.db.set_setting("company_name", "StokPro Kurumsal")
-        db2 = DatabaseManager(self.db_path)
-        self.assertEqual(db2.get_company_name(), APP_NAME)
+        # Eski varsayılan adlar açılışta otomatik yeni SaaS adına taşınmalı
+        for old_name in ("StokPro Kurumsal", "Yusuf Efe Karagöz'ün Stok Takip Programı"):
+            self.db.set_setting("company_name", old_name)
+            db2 = DatabaseManager(self.db_path)
+            self.assertEqual(db2.get_company_name(), APP_NAME)
+
+    def test_08_user_registration_and_tc_validation(self) -> None:
+        from models import ROLE_STAFF, validate_tc_kimlik
+
+        # Geçersiz TC Kimlik numaraları reddedilmeli
+        for bad_tc in ("", "12345", "01234567890", "12345678901", "10000000145", "1000000014a"):
+            with self.assertRaises(ValueError):
+                validate_tc_kimlik(bad_tc)
+        self.assertEqual(validate_tc_kimlik("10000000146"), "10000000146")
+
+        base_payload = {
+            "full_name": "Mehmet Kaya",
+            "tc_no": "10000000146",
+            "email": "mehmet@kayaticaret.com",
+            "phone": "0532 111 22 33",
+            "username": "mkaya_demo",
+            "password": "StrongPass!26",
+            "password_confirm": "StrongPass!26",
+            "company_name": "Kaya Lojistik ve Ticaret A.Ş.",
+            "company_address": "Organize Sanayi Bölgesi 4. Cadde No:18 İstanbul",
+            "company_description": "Toptan gıda ve temizlik ürünleri dağıtım ve depolama",
+        }
+
+        # Zorunlu herhangi bir alan eksikse hata vermeli
+        for req_key in ("full_name", "tc_no", "email", "phone", "username", "password", "company_name", "company_address", "company_description"):
+            broken = dict(base_payload)
+            broken[req_key] = ""
+            with self.assertRaises(ValueError, msg=f"{req_key} boşken reddedilmeliydi"):
+                self.db.register_user(broken)
+
+        # Şifre uyuşmazlığı & geçersiz e-posta reddedilmeli
+        bad_pwd = dict(base_payload, password_confirm="FarkliSifre!26")
+        with self.assertRaises(ValueError):
+            self.db.register_user(bad_pwd)
+        bad_mail = dict(base_payload, email="gecersiz-mail")
+        with self.assertRaises(ValueError):
+            self.db.register_user(bad_mail)
+
+        # Eksiksiz geçerli kayıt -> Personel rolüyle oluşmalı ve giriş yapabilmeli
+        created = self.db.register_user(base_payload)
+        self.assertEqual(created["role"], ROLE_STAFF)
+        self.assertEqual(created["tc_no"], "10000000146")
+        self.assertEqual(created["company_name"], base_payload["company_name"])
+
+        authed, err = self.db.authenticate("mkaya_demo", "StrongPass!26")
+        self.assertEqual(err, "")
+        self.assertIsNotNone(authed)
+        self.assertEqual(authed["role"], ROLE_STAFF)
+
+        # Aynı kullanıcı adı, e-posta veya TC ile mükerrer kayıt engellenmeli
+        with self.assertRaises(ValueError):
+            self.db.register_user(dict(base_payload, email="baska@firma.com", tc_no="11111111110"))
+        with self.assertRaises(ValueError):
+            self.db.register_user(dict(base_payload, username="baska_user", tc_no="11111111110"))
+        with self.assertRaises(ValueError):
+            self.db.register_user(dict(base_payload, username="baska_user2", email="baska2@firma.com"))
+
+        # Yönetici kullanıcı listesinde şirket detayları görünmeli
+        users = self.db.get_users(ROLE_ADMIN)
+        found = [u for u in users if u["username"] == "mkaya_demo"]
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0]["company_address"], base_payload["company_address"])
+        self.assertEqual(found[0]["company_description"], base_payload["company_description"])
 
 
 if __name__ == "__main__":

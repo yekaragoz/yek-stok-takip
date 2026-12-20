@@ -457,17 +457,118 @@ renderPurchaseOrders = async function () {
     </tbody></table></div>`;
 };
 
+function svgForecastSeries(hist, fc) {
+  const h = (hist || []).map((v) => Number(v || 0));
+  const f = (fc || []).map((v) => Number(v || 0));
+  const all = [...h, ...f];
+  if (!all.length) return `<div class="muted center">Grafik verisi yok</div>`;
+  const W = 540, H = 175, padL = 38, padR = 14, padT = 18, padB = 26, cw = W - padL - padR, ch = H - padT - padB;
+  const maxV = Math.max(...all, 1);
+  const totalN = all.length;
+  const px = (i) => padL + (totalN <= 1 ? cw / 2 : (i / (totalN - 1)) * cw);
+  const py = (v) => padT + ch - (v / maxV) * ch;
+  const splitX = px(Math.max(0, h.length - 1));
+  const histPts = h.map((v, i) => `${px(i)},${py(v)}`).join(" ");
+  const fcPts = (h.length ? [[h.length - 1, h[h.length - 1]], ...f.map((v, j) => [h.length + j, v])] : f.map((v, j) => [j, v]))
+    .map(([idx, v]) => `${px(idx)},${py(v)}`).join(" ");
+  const dotsH = h.map((v, i) => `<circle cx="${px(i)}" cy="${py(v)}" r="3.2" fill="#3B82F6"/>`).join("");
+  const dotsF = f.map((v, j) => `<circle cx="${px(h.length + j)}" cy="${py(v)}" r="3.6" fill="#A855F7"/>`).join("");
+  const lbls = all.map((_, i) => `<text x="${px(i)}" y="${H - 6}" text-anchor="middle" fill="var(--muted)" font-size="9">${i < h.length ? `H-${h.length - i}` : `T+${i - h.length + 1}`}</text>`).join("");
+  const grid = [0, 0.5, 1].map((t) => {
+    const y = padT + ch * (1 - t);
+    return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="var(--border)" stroke-dasharray="3,3" stroke-opacity="0.5"/><text x="${padL - 5}" y="${y + 3}" text-anchor="end" fill="var(--muted)" font-size="9">${(maxV * t).toFixed(0)}</text>`;
+  }).join("");
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">
+    <rect x="${splitX}" y="${padT}" width="${W - padR - splitX}" height="${ch}" fill="#8B55F7" fill-opacity="0.08"/>
+    ${grid}
+    <line x1="${splitX}" y1="${padT}" x2="${splitX}" y2="${padT + ch}" stroke="#A855F7" stroke-dasharray="4,3" stroke-opacity="0.65"/>
+    <polyline fill="none" stroke="#3B82F6" stroke-width="2.4" points="${histPts}"/>
+    <polyline fill="none" stroke="#A855F7" stroke-width="2.4" stroke-dasharray="6,3" points="${fcPts}"/>
+    ${dotsH}${dotsF}${lbls}
+    <circle cx="${W - 190}" cy="9" r="3.5" fill="#3B82F6"/><text x="${W - 182}" y="12" fill="var(--text)" font-size="9.5">Son 8 Hafta Gerçek</text>
+    <circle cx="${W - 92}" cy="9" r="3.5" fill="#A855F7"/><text x="${W - 84}" y="12" fill="var(--text)" font-size="9.5">4 Hafta ML Tahmin</text>
+  </svg>`;
+}
+
 renderForecast = async function () {
-  const fc = await api("/api/forecast");
+  const mode = $("fc-mode")?.value || window._fcState?.mode || "Hibrit (30+90g ML)";
+  const cover = Number($("fc-cover")?.value || window._fcState?.cover || 30);
+  const safety = Number($("fc-safety")?.value ?? window._fcState?.safety ?? 7);
+  window._fcState = { mode, cover, safety };
+  const [fc, whs] = await Promise.all([
+    api(`/api/forecast?mode=${encodeURIComponent(mode)}&cover_days=${cover}&safety_days=${safety}`),
+    WH_CACHE.length ? Promise.resolve(WH_CACHE) : api("/api/warehouses"),
+  ]);
+  WH_CACHE = whs;
   const rows = fc.rows || [];
-  const urg = rows.filter((r) => r.risk.includes("ACİL") || r.risk.includes("TÜKENDİ")).length;
-  const bud = rows.reduce((a, r) => a + Number(r.estimated_cost_incl || 0), 0);
+  window._fcRows = rows;
+  const sum = fc.summary || {};
+  const modes = ["Hibrit (30+90g ML)", "Ridge ML + Mevsimsellik", "Holt Çift Üstel Trend", "Son 30 Gün", "Son 90 Gün"];
+  const qs = `mode=${encodeURIComponent(mode)}&cover_days=${cover}&safety_days=${safety}`;
   $("page-root").innerHTML = `
-    <div class="page-hdr"><div><h2>Stok Tükenme &amp; Talep Tahmini (Yerel AI)</h2><p>Son 30/90 günlük satış hızına göre tükenme günü ve otomatik sipariş bütçesi — Motor: ${esc(fc.engine)}</p></div></div>
-    <div class="kpi-grid"><div class="kpi"><span>İncelenen Ürün</span><strong>${rows.length}</strong></div><div class="kpi danger"><span>Acil / Tükendi</span><strong>${urg}</strong></div><div class="kpi purple"><span>Tahmini Sipariş Bütçesi</span><strong>${fmtTL(bud)}</strong></div></div>
-    <div class="card tbl-wrap"><table><thead><tr><th>SKU</th><th>Ürün</th><th>Mevcut</th><th>30g Satış</th><th>Günlük Hız</th><th>Tükenme</th><th>Önerilen Sipariş</th><th>Tahmini Tutar</th><th>Risk</th></tr></thead><tbody>
-      ${rows.map((r) => `<tr class="${r.risk.includes("ACİL") || r.risk.includes("TÜKENDİ") ? "crit" : r.risk.includes("YAKIN") ? "warn" : ""}"><td>${esc(r.sku)}</td><td><b>${esc(r.name)}</b></td><td>${fmtQ(r.current_qty)}</td><td>${fmtQ(r.sold_30d)}</td><td>${Number(r.predicted_daily_demand || 0).toFixed(2)}</td><td>${r.days_until_stockout === 0 ? "TÜKENDİ" : r.days_until_stockout ? r.days_until_stockout.toFixed(1) + " gün" : "Durağan"}</td><td><b>${fmtQ(r.recommended_order_qty)}</b></td><td>${fmtTL(r.estimated_cost_incl)}</td><td><b>${esc(r.risk)}</b></td></tr>`).join("")}
+    <div class="page-hdr">
+      <div><h2>🤖 Stok Tükenme &amp; ML Talep Tahmini</h2><p>Motor: <b>${esc(fc.engine)}</b> • 14 günlük geriye dönük doğrulama (Backtest), ABC-XYZ ve İstatistiksel Emniyet Stoğu</p></div>
+      <div class="row gap">
+        <a class="btn btn-sm btn-success" target="_blank" href="${dlUrl(`/api/forecast/export/xlsx?${qs}`)}">📊 Excel</a>
+        <a class="btn btn-sm btn-danger" target="_blank" href="${dlUrl(`/api/forecast/export/pdf?${qs}`)}">📄 PDF</a>
+      </div>
+    </div>
+    <div class="card row gap">
+      <label class="muted">ML Modeli: <select id="fc-mode" onchange="renderForecast()">${modes.map((m) => `<option ${m === mode ? "selected" : ""}>${esc(m)}</option>`).join("")}</select></label>
+      <label class="muted">Hedef Kapsama: <select id="fc-cover" onchange="renderForecast()">${[15, 30, 45, 60].map((d) => `<option value="${d}" ${d === cover ? "selected" : ""}>${d} Gün</option>`).join("")}</select></label>
+      <label class="muted">Tedarik/Emniyet (Gün): <input id="fc-safety" type="number" min="0" max="90" value="${safety}" style="width:68px"/></label>
+      <button class="btn btn-sm btn-purple" onclick="renderForecast()">🔄 ML Hesapla</button>
+    </div>
+    <div class="kpi-grid">
+      <div class="kpi danger"><span>🚨 Acil / Tükendi</span><strong>${sum.urgent_count ?? 0}</strong></div>
+      <div class="kpi teal"><span>🎯 Ort. Backtest Doğruluğu</span><strong>%${Number(sum.avg_accuracy_pct || 0).toFixed(1)}</strong></div>
+      <div class="kpi"><span>📦 Sipariş Önerilen</span><strong>${sum.order_count ?? 0} / ${rows.length}</strong></div>
+      <div class="kpi purple"><span>💰 Tahmini Bütçe (KDV Dahil)</span><strong>${fmtTL(sum.total_budget_incl || 0)}</strong></div>
+    </div>
+    <div class="card tbl-wrap"><table><thead><tr><th>SKU / Ürün</th><th>ABC-XYZ</th><th>Mevcut</th><th>30g / 90g</th><th>ML Hız</th><th>Trend</th><th>Model &amp; Doğruluk</th><th>Emniyet / ROP</th><th>Tükenme</th><th>Sipariş</th><th>Risk</th><th>İşlem</th></tr></thead><tbody>
+      ${rows.map((r) => `<tr class="${r.risk.includes("ACİL") || r.risk.includes("TÜKENDİ") ? "crit" : r.risk.includes("YAKIN") ? "warn" : ""}">
+        <td><b>${esc(r.name)}</b><div class="muted">${esc(r.sku)} • ${esc(r.supplier || "-")}</div></td>
+        <td><span class="badge ${String(r.abc_xyz || "").startsWith("A") ? "b-crit" : String(r.abc_xyz || "").startsWith("B") ? "b-warn" : "b-ok"}">${esc(r.abc_xyz || "-")}</span></td>
+        <td>${fmtQ(r.current_qty)} ${esc(r.unit)}</td>
+        <td>${fmtQ(r.sold_30d)} / ${fmtQ(r.sold_90d)}</td>
+        <td><b>${Number(r.predicted_daily_demand || 0).toFixed(2)}/g</b></td>
+        <td>${esc(r.trend_label || "-")}</td>
+        <td><b>${esc(r.model_used || "-")}</b><div class="muted">${r.accuracy_pct ? `%${Number(r.accuracy_pct).toFixed(0)} • MAE:${Number(r.mae || 0).toFixed(1)}` : "Veri bekleniyor"}</div></td>
+        <td>${fmtQ(r.safety_stock_qty || 0)} / <b>${fmtQ(r.reorder_point || 0)}</b></td>
+        <td>${r.days_until_stockout === 0 ? "TÜKENDİ" : r.days_until_stockout ? r.days_until_stockout.toFixed(1) + " gün" : "Durağan"}</td>
+        <td><b>${fmtQ(r.recommended_order_qty)}</b><div class="muted">${fmtTL(r.estimated_cost_incl)}</div></td>
+        <td><b>${esc(r.risk)}</b></td>
+        <td class="row gap">
+          <button class="btn btn-sm btn-teal" title="ML Grafik & Açıklama" onclick="showForecastDetail(${r.product_id})">📊</button>
+          ${Number(r.recommended_order_qty || 0) > 0 && r.supplier && r.supplier !== "-" ? `<button class="btn btn-sm btn-success" title="Satın Alma Siparişi Oluştur" onclick="createPoFromForecast(${r.product_id})">🛒</button>` : ""}
+        </td></tr>`).join("")}
     </tbody></table></div>`;
+};
+window.showForecastDetail = (pid) => {
+  const r = (window._fcRows || []).find((x) => x.product_id === pid); if (!r) return;
+  openModal(`🤖 ML Talep Analizi — ${r.name}`, `
+    <div class="card" style="background:var(--surface-alt)">${svgForecastSeries(r.weekly_history, r.weekly_forecast)}</div>
+    <div class="kpi-grid mt10">
+      <div class="kpi"><span>Seçilen Model</span><strong style="font-size:13px">${esc(r.model_used || "-")}</strong></div>
+      <div class="kpi teal"><span>14g Backtest Doğruluğu</span><strong>%${Number(r.accuracy_pct || 0).toFixed(1)}</strong></div>
+      <div class="kpi purple"><span>ABC-XYZ Sınıfı</span><strong>${esc(r.abc_xyz || "-")}</strong></div>
+      <div class="kpi warning"><span>Emniyet / ROP</span><strong>${fmtQ(r.safety_stock_qty)} / ${fmtQ(r.reorder_point)}</strong></div>
+    </div>
+    <div class="card mt10"><b>🧠 Yapay Zeka Karar Özeti:</b><div class="muted mt6">${esc(r.ai_explanation || "")}</div></div>`);
+};
+window.createPoFromForecast = async (pid) => {
+  const r = (window._fcRows || []).find((x) => x.product_id === pid); if (!r) return;
+  const whId = WH_CACHE[0]?.id; if (!whId) return toast("Önce depo tanımlı olmalıdır.");
+  try {
+    const res = await api("/api/order-suggestions/create-po", {
+      method: "POST",
+      body: JSON.stringify({
+        suggestion: { id: r.product_id, name: r.name, supplier: r.supplier, suggested_qty: r.recommended_order_qty, urgency: r.risk },
+        warehouse_id: whId,
+      }),
+    });
+    toast(`✅ AI Tahmininden Satın Alma Siparişi oluşturuldu: ${res.order_no}`);
+  } catch (e) { toast(e.message); }
 };
 
 renderCount = async function (whId) {
@@ -597,7 +698,7 @@ renderAdmin = async function (tab = "usr") {
   window._admHw = hw;
   const anoList = anoms.anomalies || [];
   const hiAno = anoList.filter((a) => a.severity === "Yüksek").length;
-  const actTypes = ["Tümü", "Giriş Yapıldı", "Çıkış Yapıldı", "Ürün Ekleme", "Ürün Güncelleme", "Ürün Silme", "Stok Hareketi", "POS Satış", "Satış İptal / İade", "Depo Transferi", "Satın Alma Siparişi", "Müşteri / Cari Yönetimi", "Tahsilat İşlemi", "Kullanıcı Yönetimi", "Ayar Güncelleme", "Kur Güncelleme", "Canlı Entegrasyon", "Termal Yazıcı / Donanım", "Veritabanı Yedekleme", "Veritabanı Geri Yükleme"];
+  const actTypes = ["Tümü", "Demo Girişi", "Yeni Kayıt", "Giriş Yapıldı", "Çıkış Yapıldı", "Ürün Ekleme", "Ürün Güncelleme", "Ürün Silme", "Stok Hareketi", "POS Satış", "Satış İptal / İade", "Depo Transferi", "Satın Alma Siparişi", "Müşteri / Cari Yönetimi", "Tahsilat İşlemi", "Kullanıcı Yönetimi", "Ayar Güncelleme", "Kur Güncelleme", "Canlı Entegrasyon", "Termal Yazıcı / Donanım", "Veritabanı Yedekleme", "Veritabanı Geri Yükleme"];
 
   $("page-root").innerHTML = `
     <div class="page-hdr">
@@ -618,15 +719,17 @@ renderAdmin = async function (tab = "usr") {
         <select id="au-r"><option value="Personel">Personel</option><option value="Yönetici">Yönetici</option></select>
         <button class="btn btn-success btn-sm" type="submit">➕ Kullanıcı Ekle</button>
       </form>
-      <div class="tbl-wrap mt10"><table><thead><tr><th>Kullanıcı</th><th>Ad Soyad</th><th>Rol</th><th>Durum</th><th>Oluşturulma</th><th>Son Giriş</th><th>İşlemler</th></tr></thead><tbody>
+      <div class="tbl-wrap mt10"><table><thead><tr><th>Kullanıcı</th><th>Ad Soyad</th><th>Şirket / E-posta</th><th>Rol</th><th>Durum</th><th>Son Giriş</th><th>İşlemler</th></tr></thead><tbody>
         ${users.map((u) => `<tr class="${u.is_active ? "" : "warn"}">
           <td><b>${esc(u.username)}</b></td><td>${esc(u.full_name)}</td>
+          <td><b>${esc(u.company_name || "-")}</b><div class="muted">${esc(u.email || "-")} ${u.tc_no ? "• TC: " + esc(u.tc_no) : ""}</div></td>
           <td><span class="badge ${u.role === "Yönetici" ? "b-crit" : "b-ok"}">${esc(u.role)}</span></td>
           <td>${u.is_active ? "🟢 Aktif" : "⚪ Pasif"}</td>
-          <td>${esc(u.created_at || "-")}</td><td>${esc(u.last_login || "-")}</td>
+          <td>${esc(u.last_login || "-")}</td>
           <td class="row gap">
-            <button class="btn btn-sm btn-primary" title="Düzenle / Şifre Değiştir" onclick="editUser(${u.id})">✏️ Düzenle</button>
-            <button class="btn btn-sm btn-warning" title="Aktif/Pasif Değiştir" onclick="toggleUserActive(${u.id})">${u.is_active ? "⏸ Pasif Yap" : "▶ Aktif Et"}</button>
+            <button class="btn btn-sm btn-teal" title="Üye & Şirket Bilgileri" onclick="showUserDetail(${u.id})">👁️</button>
+            <button class="btn btn-sm btn-primary" title="Düzenle / Şifre Değiştir" onclick="editUser(${u.id})">✏️</button>
+            <button class="btn btn-sm btn-warning" title="Aktif/Pasif Değiştir" onclick="toggleUserActive(${u.id})">${u.is_active ? "⏸" : "▶"}</button>
             <button class="btn btn-sm btn-danger" title="Sil" onclick="delUser(${u.id})">🗑️</button>
           </td></tr>`).join("")}
       </tbody></table></div>
@@ -797,4 +900,19 @@ window.editUser = (id) => {
   const u = (window._admUsers || []).find((x) => x.id === id); if (!u) return;
   openModal(`✏️ Kullanıcı Düzenle — ${u.username}`, `<form id="eu-f" class="form-grid"><input id="eu-fn" value="${esc(u.full_name)}" required/><select id="eu-r"><option ${u.role === "Personel" ? "selected" : ""}>Personel</option><option ${u.role === "Yönetici" ? "selected" : ""}>Yönetici</option></select><input id="eu-p" type="password" placeholder="Yeni Şifre (boş=değişmez)"/><label class="row gap"><input id="eu-a" type="checkbox" ${u.is_active ? "checked" : ""}/> Aktif</label><button class="btn btn-primary" type="submit">Kaydet</button></form>`);
   $("eu-f").onsubmit = async (e) => { e.preventDefault(); try { await api(`/api/admin/users/${id}`, { method: "PUT", body: JSON.stringify({ full_name: $("eu-fn").value, role: $("eu-r").value, new_password: $("eu-p").value, is_active: $("eu-a").checked }) }); closeModal(); toast("✅ Kullanıcı güncellendi."); renderAdmin("usr"); } catch (err) { toast(err.message); } };
+};
+window.showUserDetail = (id) => {
+  const u = (window._admUsers || []).find((x) => x.id === id); if (!u) return;
+  openModal(`👤 Üye & Şirket Bilgileri — ${u.username}`, `
+    <div class="tbl-wrap"><table><tbody>
+      <tr><th>Ad Soyad</th><td><b>${esc(u.full_name || "-")}</b></td></tr>
+      <tr><th>Kullanıcı Adı / Rol</th><td><b>${esc(u.username)}</b> • <span class="badge ${u.role === "Yönetici" ? "b-crit" : "b-ok"}">${esc(u.role)}</span> (${u.is_active ? "🟢 Aktif" : "⚪ Pasif"})</td></tr>
+      <tr><th>TC Kimlik No</th><td>${esc(u.tc_no || "-")}</td></tr>
+      <tr><th>E-posta</th><td>${esc(u.email || "-")}</td></tr>
+      <tr><th>Telefon</th><td>${esc(u.phone || "-")}</td></tr>
+      <tr><th>Şirket / İşletme Adı</th><td><b>${esc(u.company_name || "-")}</b></td></tr>
+      <tr><th>Şirket Adresi</th><td>${esc(u.company_address || "-")}</td></tr>
+      <tr><th>Şirket Tarifi / Faaliyet</th><td>${esc(u.company_description || "-")}</td></tr>
+      <tr><th>Kayıt / Son Giriş</th><td>${esc(u.created_at || "-")} / ${esc(u.last_login || "-")}</td></tr>
+    </tbody></table></div>`);
 };

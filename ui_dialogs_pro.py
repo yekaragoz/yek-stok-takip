@@ -458,3 +458,107 @@ def build_pro_admin_tab(app: Any, parent: ctk.CTkFrame) -> None:
         f"Çıktı klasörü: {os.path.join(app.project_dir, 'dist', 'YEK_Stok_Takip')}\n"
         f"Otomatik testler için: python -m unittest discover tests -v",
     ), "success", width=185).pack(side="left")
+
+
+class RegisterDialog(_ProModal):
+    """Tüm kimlik ve şirket alanlarını zorunlu tutan kurumsal üye kayıt penceresi."""
+
+    def __init__(self, app: Any, on_success: Optional[Callable[[Dict[str, Any]], None]] = None) -> None:
+        super().__init__(app, "📝 Yeni Hesap & Şirket Kaydı", 640, 620, True)
+        self.on_success = on_success
+
+        hdr = app._card(self, 12); hdr.pack(fill="x", padx=14, pady=(12, 6))
+        app._lbl(hdr, "📝 Kurumsal Üye & İşletme Kaydı", 15, True, "primary").pack(anchor="w", padx=12, pady=(8, 2))
+        app._lbl(
+            hdr,
+            "TC Kimlik No, e-posta, telefon ve şirket bilgileri eksiksiz zorunludur. Yeni hesaplar Personel rolüyle oluşturulur.",
+            11, False, "text_muted", wraplength=580, justify="left",
+        ).pack(anchor="w", padx=12, pady=(0, 8))
+
+        scroll = ctk.CTkScrollableFrame(self, fg_color=COLORS["surface"], corner_radius=10, border_width=1, border_color=COLORS["border"])
+        scroll.pack(fill="both", expand=True, padx=14, pady=(0, 6))
+        scroll.grid_columnconfigure((0, 1), weight=1)
+
+        self._fields: Dict[str, Any] = {}
+        pairs = [
+            (("full_name", "Ad Soyad *", "Örn: Ahmet Yılmaz", ""), ("tc_no", "TC Kimlik No (11 Hane) *", "11 haneli TC No", "")),
+            (("email", "E-posta Adresi *", "ornek@sirket.com", ""), ("phone", "Telefon Numarası *", "05XX XXX XX XX", "")),
+            (("username", "Kullanıcı Adı *", "En az 3 krk, boşluksuz", ""), ("company_name", "Şirket / İşletme Adı *", "Örn: Yıldız Ticaret Ltd. Şti.", "")),
+            (("password", "Şifre (En Az 6 Krk) *", "Güçlü şifre belirleyin", "•"), ("password_confirm", "Şifre Tekrar *", "Şifreyi tekrar girin", "•")),
+        ]
+        for r_idx, pair in enumerate(pairs):
+            for c_idx, (key, label, ph, show_ch) in enumerate(pair):
+                cell = app._row(scroll)
+                cell.grid(row=r_idx, column=c_idx, sticky="ew", padx=8, pady=5)
+                app._lbl(cell, label, 11.5, True).pack(anchor="w", pady=(0, 2))
+                kw: Dict[str, Any] = {"placeholder_text": ph, "height": 34}
+                if show_ch:
+                    kw["show"] = show_ch
+                ent = ctk.CTkEntry(cell, **kw)
+                ent.pack(fill="x")
+                self._fields[key] = ent
+
+        addr_box = app._row(scroll); addr_box.grid(row=4, column=0, columnspan=2, sticky="ew", padx=8, pady=5)
+        app._lbl(addr_box, "Şirket Adresi (Açık Adres) *", 11.5, True).pack(anchor="w", pady=(0, 2))
+        self.addr_txt = ctk.CTkTextbox(addr_box, height=58, fg_color=COLORS["surface_alt"], border_width=1, border_color=COLORS["border"], font=ui_font(11.5))
+        self.addr_txt.pack(fill="x")
+
+        desc_box = app._row(scroll); desc_box.grid(row=5, column=0, columnspan=2, sticky="ew", padx=8, pady=(5, 10))
+        app._lbl(desc_box, "Şirket Tarifi / Faaliyet Alanı *", 11.5, True).pack(anchor="w", pady=(0, 2))
+        self.desc_txt = ctk.CTkTextbox(desc_box, height=64, fg_color=COLORS["surface_alt"], border_width=1, border_color=COLORS["border"], font=ui_font(11.5))
+        self.desc_txt.pack(fill="x")
+
+        self.err_lbl = app._lbl(self, "", 11.5, True, "danger", wraplength=590, justify="left")
+        self.err_lbl.pack(anchor="w", padx=18, pady=(0, 4))
+
+        bbar = app._row(self); bbar.pack(fill="x", padx=14, pady=(0, 12))
+        app._btn(bbar, "✅ Kayıt Ol ve Giriş Yap", self._submit, "success", width=210, height=36).pack(side="left", padx=3)
+        app._btn(bbar, "İptal", self.destroy, "muted", width=100, height=36).pack(side="right", padx=3)
+        self._fields["full_name"].focus_set()
+
+    def _submit(self) -> None:
+        self.err_lbl.configure(text="")
+        payload = {k: w.get().strip() if k not in ("password", "password_confirm") else w.get() for k, w in self._fields.items()}
+        payload["company_address"] = self.addr_txt.get("1.0", "end").strip()
+        payload["company_description"] = self.desc_txt.get("1.0", "end").strip()
+        try:
+            user = self.app.db.register_user(payload)
+            self.destroy()
+            messagebox.showinfo(
+                "Kayıt Tamamlandı",
+                f"Hoş geldiniz, {user['full_name']}!\n\n"
+                f"Şirket: {user.get('company_name', '-')}\n"
+                f"Kullanıcı Adı: {user['username']} ({user['role']})\n\n"
+                "Hesabınız başarıyla oluşturuldu, oturumunuz açılıyor.",
+            )
+            if self.on_success:
+                self.on_success(user)
+        except Exception as exc:
+            self.err_lbl.configure(text=f"⚠️ {exc}")
+
+
+class UserDetailDialog(_ProModal):
+    """Admin Panelinde kayıtlı üyenin tüm kimlik ve şirket bilgilerini gösterir."""
+
+    def __init__(self, app: Any, user: Dict[str, Any]) -> None:
+        super().__init__(app, f"👤 Üye & Şirket Bilgileri — {user.get('username', '')}", 540, 460, True)
+        box = ctk.CTkScrollableFrame(self, fg_color=COLORS["surface"], corner_radius=10, border_width=1, border_color=COLORS["border"])
+        box.pack(fill="both", expand=True, padx=14, pady=(12, 8))
+        rows = [
+            ("Ad Soyad", user.get("full_name") or "-"),
+            ("Kullanıcı Adı / Rol", f"{user.get('username', '-')}  ({user.get('role', '-')})  —  {'Aktif' if user.get('is_active') else 'Pasif'}"),
+            ("TC Kimlik No", user.get("tc_no") or "-"),
+            ("E-posta", user.get("email") or "-"),
+            ("Telefon", user.get("phone") or "-"),
+            ("Şirket / İşletme Adı", user.get("company_name") or "-"),
+            ("Şirket Adresi", user.get("company_address") or "-"),
+            ("Şirket Tarifi / Faaliyet", user.get("company_description") or "-"),
+            ("Kayıt Tarihi", user.get("created_at") or "-"),
+            ("Son Giriş", user.get("last_login") or "-"),
+        ]
+        for lbl, val in rows:
+            r = ctk.CTkFrame(box, fg_color=COLORS["surface_alt"], corner_radius=8)
+            r.pack(fill="x", padx=6, pady=3)
+            app._lbl(r, f"{lbl}:", 11.5, True, "primary", width=165, anchor="w").pack(side="left", padx=(10, 6), pady=6)
+            app._lbl(r, str(val), 11.5, False, "text", wraplength=310, justify="left", anchor="w").pack(side="left", fill="x", expand=True, padx=(0, 10), pady=6)
+        app._btn(self, "Kapat", self.destroy, "muted", width=105).pack(pady=(0, 12))

@@ -1,0 +1,20 @@
+name: Render Keep-Alive Ping
+
+on:
+  schedule:
+    # Her 10 dakikada bir Render sunucusunu uyanik tutar (UptimeRobot'a yedek katman)
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping YEK Stok Takip Health Endpoint
+        run: |
+          START=$(date +%s%3N)
+          HTTP_CODE=$(curl -sS -o /tmp/health.json -w "%{http_code}" --max-time 45 "https://yek-stok-takip-9hi5.onrender.com/api/health")
+          END=$(date +%s%3N)
+          echo "HTTP $HTTP_CODE ($((END - START)) ms)"
+          cat /tmp/health.json || true
+          test "$HTTP_CODE" -eq 200

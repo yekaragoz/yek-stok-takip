@@ -5,33 +5,61 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#1D4ED8" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-title" content="YEK Stok" />
-  <title>Yusuf Efe Karagöz'ün Stok Takip Programı</title>
+  <meta name="apple-mobile-web-app-title" content="YEK ERP" />
+  <title>YEK ERP | Akıllı Stok, POS ve Cari Yönetim Sistemi</title>
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" type="image/png" href="/assets/yek_logo_256.png" />
   <link rel="apple-touch-icon" href="/assets/yek_logo_256.png" />
-  <link rel="stylesheet" href="/static/style.css" />
+  <link rel="stylesheet" href="/static/style.css?v=47" />
 </head>
 <body>
-  <!-- GİRİŞ EKRANI -->
+  <!-- GİRİŞ / KAYIT EKRANI -->
   <section id="login-view" class="login-wrap">
-    <div class="login-card">
-      <img src="/assets/yek_logo_256.png" alt="YEK Logo" class="login-logo" />
-      <h1>Yusuf Efe Karagöz'ün<br/>Stok Takip Programı</h1>
-      <p class="muted">YEK Kurumsal • Tam 16 Modüllü Stok, POS, Cari, ERP &amp; AI</p>
+    <div id="auth-card" class="login-card">
+      <img src="/assets/yek_logo_256.png" alt="YEK ERP Logo" class="login-logo" />
+      <h1>YEK ERP</h1>
+      <p class="muted">Akıllı Stok, POS ve Cari Yönetim Sistemi • 16 Modül &amp; Yerel AI</p>
+      <div id="srv-status-bar" class="srv-pill srv-wait">🟡 Bulut sunucu durumu kontrol ediliyor...</div>
+      <div class="auth-tabs">
+        <button id="atab-login" type="button" class="tab-pill active" onclick="switchAuthTab('login')">🔐 Giriş Yap</button>
+        <button id="atab-reg" type="button" class="tab-pill" onclick="switchAuthTab('register')">📝 Kayıt Ol</button>
+      </div>
       <form id="login-form">
         <label>Kullanıcı Adı</label>
-        <input id="login-user" type="text" value="admin" autocomplete="username" required />
+        <input id="login-user" type="text" placeholder="Kullanıcı adınızı girin" autocomplete="username" required />
         <label>Şifre</label>
-        <input id="login-pass" type="password" value="1234" autocomplete="current-password" required />
+        <input id="login-pass" type="password" placeholder="Şifrenizi girin" autocomplete="current-password" required />
         <div id="login-err" class="err-msg"></div>
         <button type="submit" class="btn btn-primary btn-full">Giriş Yap</button>
+        <div class="demo-showcase">
+          <div class="demo-title">✨ Vitrin Modu — Tek Tıkla İncele</div>
+          <div class="demo-btns">
+            <button type="button" class="btn btn-purple btn-sm" onclick="demoLogin('admin')">🛡️ Yönetici Demosu ile Giriş Yap</button>
+            <button type="button" class="btn btn-teal btn-sm" onclick="demoLogin('staff')">👤 Personel Demosu ile Giriş Yap</button>
+          </div>
+          <div class="demo-note">ℹ️ Demo oturumları şifre paylaşılmadan güvenli token ile açılır. Test ortamındaki değişiklikler her saat başı otomatik olarak temiz demo verisine sıfırlanır.</div>
+        </div>
       </form>
-      <div class="quick-accounts">
-        <button type="button" class="btn btn-ghost" onclick="fillLogin('admin','1234')">Yönetici (admin/1234)</button>
-        <button type="button" class="btn btn-ghost" onclick="fillLogin('personel','1234')">Personel (personel/1234)</button>
-      </div>
-      <button id="install-btn-login" type="button" class="btn btn-teal btn-full hidden">📲 Telefona Uygulama Olarak Yükle</button>
+      <form id="register-form" class="hidden">
+        <div class="reg-grid">
+          <div><label>Ad Soyad *</label><input id="reg-fname" type="text" placeholder="Adınız Soyadınız" required /></div>
+          <div><label>TC Kimlik No (11 Hane) *</label><input id="reg-tc" type="text" inputmode="numeric" maxlength="11" placeholder="11 haneli TC No" required /></div>
+          <div><label>E-posta Adresi *</label><input id="reg-email" type="email" placeholder="ornek@sirket.com" required /></div>
+          <div><label>Telefon Numarası *</label><input id="reg-phone" type="tel" placeholder="05XX XXX XX XX" required /></div>
+          <div><label>Kullanıcı Adı *</label><input id="reg-user" type="text" placeholder="En az 3 karakter" required /></div>
+          <div><label>Şirket / İşletme Adı *</label><input id="reg-comp" type="text" placeholder="Firma / Dükkan Adı" required /></div>
+          <div><label>Şifre (En Az 6 Krk) *</label><input id="reg-pass" type="password" minlength="6" placeholder="Güçlü şifre" required /></div>
+          <div><label>Şifre Tekrar *</label><input id="reg-pass2" type="password" minlength="6" placeholder="Şifreyi doğrulayın" required /></div>
+        </div>
+        <label>Şirket Adresi *</label>
+        <input id="reg-addr" type="text" placeholder="Mahalle, cadde, no, ilçe / il" required />
+        <label>Şirket Tarifi / Faaliyet Alanı *</label>
+        <textarea id="reg-desc" rows="2" placeholder="İşletmeniz ne iş yapıyor? (örn: Gıda toptan satışı, elektronik perakende, kırtasiye...)" required></textarea>
+        <div id="reg-err" class="err-msg"></div>
+        <button type="submit" class="btn btn-success btn-full">✅ Kaydı Tamamla &amp; Giriş Yap</button>
+      </form>
+      <button id="install-btn-login" type="button" class="btn btn-teal btn-full mt10 hidden">📲 Telefona Uygulama Olarak Yükle</button>
+      <div class="dev-footer">YEK ERP v4.6 • <b>Geliştirici: Yusuf Efe Karagöz</b></div>
     </div>
   </section>
 
@@ -40,10 +68,10 @@
     <div id="drawer-backdrop" class="backdrop hidden" onclick="closeDrawer()"></div>
     <aside id="sidebar" class="sidebar">
       <div class="sb-brand">
-        <img src="/assets/yek_logo_256.png" alt="YEK" />
+        <img src="/assets/yek_logo_256.png" alt="YEK ERP" />
         <div>
-          <div id="sb-company" class="sb-title">Yusuf Efe Karagöz'ün Stok Takip Programı</div>
-          <div id="sb-user" class="sb-sub">admin</div>
+          <div id="sb-company" class="sb-title">YEK ERP | Akıllı Stok, POS ve Cari Yönetim Sistemi</div>
+          <div id="sb-user" class="sb-sub">kullanıcı</div>
         </div>
       </div>
       <nav id="sb-nav" class="sb-nav"></nav>
@@ -51,6 +79,7 @@
         <button class="btn btn-ghost btn-full btn-sm" onclick="showShortcuts()">⌨️ Kısayollar</button>
         <button id="theme-toggle-btn" class="btn btn-ghost btn-full btn-sm mt6" onclick="toggleTheme()">☀️ Açık Tema</button>
         <button class="btn btn-danger btn-full btn-sm mt6" onclick="logout(false)">🚪 Çıkış Yap</button>
+        <div class="dev-footer mt6">Geliştirici: <b>Yusuf Efe Karagöz</b></div>
       </div>
     </aside>
 
@@ -58,8 +87,8 @@
       <header class="topbar">
         <div class="row gap">
           <button class="icon-btn mobile-only" onclick="openDrawer()" title="Menü">☰</button>
-          <img src="/assets/yek_logo_256.png" alt="YEK" class="tb-logo desktop-only" />
-          <strong id="tb-info" class="page-ttl">Yusuf Efe Karagöz'ün Stok Takip Programı</strong>
+          <img src="/assets/yek_logo_256.png" alt="YEK ERP" class="tb-logo desktop-only" />
+          <strong id="tb-info" class="page-ttl">YEK ERP | Akıllı Stok, POS ve Cari Yönetim Sistemi</strong>
         </div>
         <div class="row gap">
           <span id="fx-ticker" class="fx-pill">🟡 Kur...</span>
@@ -69,7 +98,11 @@
           <button id="install-btn-top" class="icon-btn hidden" title="Telefona Yükle">📲</button>
         </div>
       </header>
+      <div id="demo-banner" class="demo-banner hidden">
+        <span>✨ <b>Vitrin / Demo Modu Aktif:</b> Şifre paylaşılmadan güvenli demo token ile giriş yapıldı. Test değişiklikleri her saat başı otomatik olarak temiz demo verisine sıfırlanır.</span>
+      </div>
       <main id="page-root" class="page-root"></main>
+      <footer class="app-footer">YEK ERP | Akıllı Stok, POS ve Cari Yönetim Sistemi • <b>Geliştirici: Yusuf Efe Karagöz</b></footer>
     </div>
 
     <nav class="bottom-nav mobile-only">
@@ -105,7 +138,7 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js"></script>
-  <script src="/static/pages_pro.js"></script>
+  <script src="/static/app.js?v=47"></script>
+  <script src="/static/pages_pro.js?v=47"></script>
 </body>
 </html>

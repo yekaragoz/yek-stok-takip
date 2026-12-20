@@ -1,6 +1,7 @@
 let TOKEN = localStorage.getItem("yek_token") || "";
 let USER = null;
 let CAN_ADMIN = false;
+let IS_DEMO = false;
 let ACTIVE_PAGE = "dashboard";
 let CART = {};
 let LAST_INV_ID = null;
@@ -46,11 +47,31 @@ function toast(msg) {
 async function api(path, opts = {}) {
   const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
   if (TOKEN) headers["Authorization"] = `Bearer ${TOKEN}`;
-  const res = await fetch(path, { ...opts, headers });
-  const data = await res.json().catch(() => ({}));
-  if (res.status === 401) { logout(true); throw new Error(data.detail || "Oturum süresi doldu."); }
-  if (!res.ok) throw new Error(data.detail || `Hata (${res.status})`);
-  return data;
+  const maxRetries = opts.noRetry ? 0 : 2;
+  let lastErr = null;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      const res = await fetch(path, { ...opts, headers });
+      if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < maxRetries) {
+        toast("⏳ Bulut sunucu uyandırılıyor, otomatik yeniden deneniyor...");
+        await new Promise((r) => setTimeout(r, 2200 * (attempt + 1)));
+        continue;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401) { logout(true); throw new Error(data.detail || "Oturum süresi doldu."); }
+      if (!res.ok) throw new Error(data.detail || `Hata (${res.status})`);
+      return data;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < maxRetries && (err.name === "TypeError" || String(err.message).includes("Failed to fetch"))) {
+        toast("⏳ Sunucu bağlantısı bekleniyor, yeniden deneniyor...");
+        await new Promise((r) => setTimeout(r, 2200 * (attempt + 1)));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr || new Error("Sunucuya ulaşılamadı.");
 }
 function dlUrl(path) { return path + (path.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(TOKEN); }
 
@@ -89,18 +110,69 @@ window.closeDrawer = () => { $("sidebar").classList.remove("open"); $("drawer-ba
 window.openModal = (title, html) => { $("modal-title").textContent = title; $("modal-body").innerHTML = html; $("modal-wrap").classList.remove("hidden"); };
 window.closeModal = () => $("modal-wrap").classList.add("hidden");
 
-// Giriş / Çıkış
-window.fillLogin = (u, p) => { $("login-user").value = u; $("login-pass").value = p; $("login-err").textContent = ""; };
+// Giriş / Kayıt Sekme Geçişi & Oturum
+window.switchAuthTab = (mode) => {
+  const isReg = mode === "register";
+  $("login-form")?.classList.toggle("hidden", isReg);
+  $("register-form")?.classList.toggle("hidden", !isReg);
+  $("atab-login")?.classList.toggle("active", !isReg);
+  $("atab-reg")?.classList.toggle("active", isReg);
+  $("auth-card")?.classList.toggle("wide", isReg);
+  if ($("login-err")) $("login-err").textContent = "";
+  if ($("reg-err")) $("reg-err").textContent = "";
+};
+
+$("register-form")?.addEventListener("submit", async (e) => {
+  e.preventDefault(); $("reg-err").textContent = "";
+  const p1 = $("reg-pass").value, p2 = $("reg-pass2").value;
+  if (p1 !== p2) { $("reg-err").textContent = "Girilen şifreler birbiriyle eşleşmiyor."; return; }
+  try {
+    const d = await api("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify({
+        full_name: $("reg-fname").value.trim(),
+        tc_no: $("reg-tc").value.trim(),
+        email: $("reg-email").value.trim(),
+        phone: $("reg-phone").value.trim(),
+        username: $("reg-user").value.trim(),
+        password: p1,
+        password_confirm: p2,
+        company_name: $("reg-comp").value.trim(),
+        company_address: $("reg-addr").value.trim(),
+        company_description: $("reg-desc").value.trim(),
+      }),
+    });
+    TOKEN = d.token; USER = d.user; CAN_ADMIN = Boolean(d.can_admin); IS_DEMO = false; localStorage.setItem("yek_token", TOKEN);
+    e.target.reset();
+    toast("✅ Kaydınız oluşturuldu, hoş geldiniz!");
+    enterApp(d.company, d.rates);
+  } catch (err) { $("reg-err").textContent = err.message; }
+});
+
+window.demoLogin = async (role) => {
+  if ($("login-err")) $("login-err").textContent = "";
+  try {
+    const d = await api("/api/auth/demo-login", { method: "POST", body: JSON.stringify({ role }) });
+    TOKEN = d.token; USER = d.user; CAN_ADMIN = Boolean(d.can_admin); IS_DEMO = true; localStorage.setItem("yek_token", TOKEN);
+    toast(role === "admin" ? "🛡️ Yönetici Demosu açıldı (güvenli token)." : "👤 Personel Demosu açıldı (güvenli token).");
+    enterApp(d.company, d.rates, d.demo_reset_note);
+  } catch (err) {
+    if ($("login-err")) $("login-err").textContent = err.message;
+    toast(err.message);
+  }
+};
+
 $("login-form").addEventListener("submit", async (e) => {
   e.preventDefault(); $("login-err").textContent = "";
   try {
     const d = await api("/api/auth/login", { method: "POST", body: JSON.stringify({ username: $("login-user").value, password: $("login-pass").value }) });
-    TOKEN = d.token; USER = d.user; CAN_ADMIN = Boolean(d.can_admin); localStorage.setItem("yek_token", TOKEN);
+    TOKEN = d.token; USER = d.user; CAN_ADMIN = Boolean(d.can_admin); IS_DEMO = false; localStorage.setItem("yek_token", TOKEN);
     enterApp(d.company, d.rates);
   } catch (err) { $("login-err").textContent = err.message; }
 });
 window.logout = (silent = false) => {
-  TOKEN = ""; USER = null; CAN_ADMIN = false; localStorage.removeItem("yek_token"); clearInterval(window._fxTimer);
+  TOKEN = ""; USER = null; CAN_ADMIN = false; IS_DEMO = false; localStorage.removeItem("yek_token"); clearInterval(window._fxTimer);
+  $("demo-banner")?.classList.add("hidden");
   $("app-view").classList.add("hidden"); $("login-view").classList.remove("hidden");
   if (!silent) toast("Oturum kapatıldı.");
 };
@@ -117,11 +189,17 @@ function buildSidebar() {
   ).join("");
 }
 
-async function enterApp(company, rates) {
+async function enterApp(company, rates, demoNote = "") {
+  const brand = company || "YEK ERP | Akıllı Stok, POS ve Cari Yönetim Sistemi";
   $("login-view").classList.add("hidden"); $("app-view").classList.remove("hidden");
-  $("sb-company").textContent = company || "Yusuf Efe Karagöz'ün Stok Takip Programı";
-  $("sb-user").textContent = `${USER.full_name} (${USER.role})`;
-  if ($("tb-info")) $("tb-info").textContent = `${company || "Yusuf Efe Karagöz'ün Stok Takip Programı"} • ${USER.full_name}`;
+  $("sb-company").textContent = brand;
+  $("sb-user").textContent = `${USER.full_name} (${USER.role}${IS_DEMO ? " • Demo" : ""})`;
+  if ($("tb-info")) $("tb-info").textContent = `${brand} • ${USER.full_name}`;
+  const dbn = $("demo-banner");
+  if (dbn) {
+    dbn.classList.toggle("hidden", !IS_DEMO);
+    if (IS_DEMO && demoNote) dbn.innerHTML = `<span>✨ <b>${esc(demoNote)}</b></span>`;
+  }
   syncThemeBtn();
   paintFx(rates);
   buildSidebar();
@@ -250,15 +328,17 @@ async function renderDashboard() {
   const d = await api("/api/dashboard");
   paintFx(d.rates); ALERTS_CACHE = d.alerts || []; $("notif-cnt").textContent = d.alert_count || 0;
   const s = d.stats;
+  const ai = d.ai_insights || {};
+  window._dashAiActions = ai.top_actions || [];
   $("page-root").innerHTML = `
     <div class="hero-banner">
-      <img src="/assets/hero_banner.png" alt="" class="hero-banner-bg" onerror="this.style.display='none'" />
+      <img src="/assets/hero_banner.webp" alt="" class="hero-banner-bg" onerror="this.onerror=null;this.src='/assets/hero_banner.png'" />
       <div class="hero-overlay">
         <div class="hero-left">
-          <img src="/assets/yek_logo_256.png" alt="YEK" class="hero-logo" />
+          <img src="/assets/yek_logo_256.png" alt="YEK ERP" class="hero-logo" />
           <div>
-            <h2 class="hero-title">${esc(d.company || "Yusuf Efe Karagöz'ün Stok Takip Programı")}</h2>
-            <p class="hero-sub">Hoş geldin, <b>${esc(USER?.full_name || "Kullanıcı")}</b> • Gerçek zamanlı envanter, canlı döviz kurları ve yapay zeka stok analizi</p>
+            <h2 class="hero-title">${esc(d.company || "YEK ERP | Akıllı Stok, POS ve Cari Yönetim Sistemi")}</h2>
+            <p class="hero-sub">Hoş geldin, <b>${esc(USER?.full_name || "Kullanıcı")}</b> • Gerçek zamanlı envanter, canlı döviz kurları ve yerel ML yapay zeka</p>
             <div class="hero-badges">
               <span class="hero-pill">🟢 Canlı USD: ${Number(d.rates?.USD || 0).toFixed(4)} ₺</span>
               <span class="hero-pill">💶 Canlı EUR: ${Number(d.rates?.EUR || 0).toFixed(4)} ₺</span>
@@ -273,6 +353,29 @@ async function renderDashboard() {
           <button class="qa-btn" onclick="goPage('forecast')">🤖 AI Tahmin</button>
         </div>
       </div>
+    </div>
+    <div class="ai-insight-card">
+      <div class="card-hdr">
+        <h3>🤖 Yapay Zeka Akıllı Öngörü Kartı</h3>
+        <div class="row gap">
+          <span class="badge b-ok">${esc(ai.engine || "Yerel ML")}</span>
+          ${ai.avg_accuracy_pct ? `<span class="badge b-warn">🎯 Backtest Doğruluk: %${Number(ai.avg_accuracy_pct).toFixed(1)}</span>` : ""}
+          <button class="btn btn-sm btn-purple" onclick="goPage('forecast')">Tüm AI Tahminleri →</button>
+        </div>
+      </div>
+      <div class="ai-headline">${esc(ai.headline || "AI talep öngörüsü hesaplanıyor...")}</div>
+      ${(ai.top_actions || []).length ? `<div class="ai-action-grid">
+        ${(ai.top_actions || []).map((a) => `<div class="ai-act-item ${a.risk.includes("ACİL") || a.risk.includes("TÜKENDİ") ? "crit" : "warn"}">
+          <div>
+            <div class="row" style="justify-content:space-between"><b>${esc(a.name)}</b><span class="badge ${a.risk.includes("ACİL") || a.risk.includes("TÜKENDİ") ? "b-crit" : "b-warn"}">${esc(a.abc_xyz || "-")} • ${esc(a.risk)}</span></div>
+            <div class="muted mt6">${esc(a.action_text)}</div>
+          </div>
+          <div class="row" style="justify-content:space-between;margin-top:4px">
+            <span class="muted">${esc(a.model_used || "ML")} ${a.accuracy_pct ? `(%${Number(a.accuracy_pct).toFixed(0)})` : ""}</span>
+            ${Number(a.recommended_order_qty || 0) > 0 && a.supplier && a.supplier !== "-" ? `<button class="btn btn-sm btn-success" onclick="dashCreateAiPo(${a.product_id})">🛒 Sipariş (${fmtQ(a.recommended_order_qty)})</button>` : `<button class="btn btn-sm btn-teal" onclick="goPage('forecast')">🔍 İncele</button>`}
+          </div>
+        </div>`).join("")}
+      </div>` : ""}
     </div>
     <div class="kpi-grid">
       <div class="kpi"><span>📦 Ürün Çeşidi</span><strong>${s.total_types}</strong></div>
@@ -844,13 +947,72 @@ window.openScanner = async (cb) => {
 };
 window.closeScanner = () => { clearInterval(SCAN_TIMER); if (SCAN_STREAM) SCAN_STREAM.getTracks().forEach((t) => t.stop()); SCAN_STREAM = null; $("scanner-modal").classList.add("hidden"); };
 
+// Bulut Sunucu Sağlık & Uyku Modu Otomatik Uyandırma İzleyicisi
+async function pingServerWithAutoWake(attempt = 1) {
+  const el = $("srv-status-bar");
+  const t0 = performance.now();
+  const slowTimer = setTimeout(() => {
+    if (el) {
+      el.className = "srv-pill srv-wait";
+      el.textContent = `⏳ Bulut sunucu uyku modundan uyandırılıyor... (Deneme ${attempt})`;
+    }
+  }, 1500);
+  try {
+    const ctrl = new AbortController();
+    const tid = setTimeout(() => ctrl.abort(), 18000);
+    const res = await fetch("/api/health", { cache: "no-store", signal: ctrl.signal });
+    clearTimeout(tid); clearTimeout(slowTimer);
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const h = await res.json();
+    const ms = Math.max(1, Math.round(performance.now() - t0));
+    if (el) {
+      el.className = "srv-pill srv-ok";
+      const aiTxt = h.ml_active ? "🤖 ML Aktif" : "📊 İstatistiksel AI";
+      el.textContent = `🟢 Sunucu Hazır (${ms} ms) • ${aiTxt} • ${h.modules_count || 16} Modül`;
+    }
+    return h;
+  } catch {
+    clearTimeout(slowTimer);
+    if (attempt < 8) {
+      if (el) {
+        el.className = "srv-pill srv-wait";
+        el.textContent = `⏳ Sunucu başlatılıyor, otomatik yeniden bağlanılıyor... (${attempt}/8)`;
+      }
+      setTimeout(() => pingServerWithAutoWake(attempt + 1), 2500);
+    } else if (el) {
+      el.className = "srv-pill srv-err";
+      el.innerHTML = `🔴 Sunucu yanıt vermedi <button type="button" class="btn btn-sm btn-ghost" onclick="pingServerWithAutoWake(1)">🔄 Tekrar Dene</button>`;
+    }
+    return null;
+  }
+}
+window.pingServerWithAutoWake = pingServerWithAutoWake;
+
+window.dashCreateAiPo = async (pid) => {
+  const a = (window._dashAiActions || []).find((x) => x.product_id === pid); if (!a) return;
+  try {
+    if (!WH_CACHE.length) WH_CACHE = await api("/api/warehouses");
+    const whId = WH_CACHE[0]?.id; if (!whId) return toast("Depo bulunamadı.");
+    const res = await api("/api/order-suggestions/create-po", {
+      method: "POST",
+      body: JSON.stringify({
+        suggestion: { id: a.product_id, name: a.name, supplier: a.supplier, suggested_qty: a.recommended_order_qty, urgency: a.risk },
+        warehouse_id: whId,
+      }),
+    });
+    toast(`✅ AI Öngörüsünden Satın Alma Siparişi oluşturuldu: ${res.order_no}`);
+  } catch (e) { toast(e.message); }
+};
+
 // Başlangıç
 (async function boot() {
+  pingServerWithAutoWake(1);
   if (!TOKEN) return;
   try {
     const me = await api("/api/me");
     USER = { id: me.user.uid, username: me.user.u, full_name: me.user.fn, role: me.user.r };
     CAN_ADMIN = Boolean(me.can_admin);
+    IS_DEMO = Boolean(me.is_demo);
     enterApp(me.company, me.rates);
   } catch { logout(true); }
 })();

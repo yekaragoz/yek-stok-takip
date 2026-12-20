@@ -32,7 +32,7 @@ from fx_live import FX_INTERVAL_LABELS, FX_SOURCES, LiveFXStream
 from integrations import IntegrationManager
 from lan_sync import LanSyncServer
 from models import (
-    APP_NAME, APP_SHORT_NAME, APP_VERSION, AUDIT_ACTIONS, CHART_PALETTE, COLORS,
+    APP_DEVELOPER_FOOTER, APP_NAME, APP_SHORT_NAME, APP_VERSION, AUDIT_ACTIONS, CHART_PALETTE, COLORS,
     DEFAULT_ADMIN_PASS, DEFAULT_ADMIN_USER, DEFAULT_STAFF_PASS, DEFAULT_STAFF_USER,
     MANUAL_MOVEMENT_TYPES, MARKETPLACE_PLATFORMS, MOV_COUNT, MOV_PURCHASE, MOV_RETURN,
     MOV_SALE, MOV_WASTE, MOVEMENT_TYPES, ROLE_ADMIN, ROLES, UNITS, VAT_RATES,
@@ -41,7 +41,7 @@ from models import (
 )
 from scanner import open_camera_scanner
 from thermal_printer import ThermalPrinterService
-from ui_dialogs_pro import InvoiceReturnDialog, ThermalReceiptPreviewDialog, build_pro_admin_tab
+from ui_dialogs_pro import InvoiceReturnDialog, RegisterDialog, ThermalReceiptPreviewDialog, UserDetailDialog, build_pro_admin_tab
 
 _UI_LOG = get_logger("ui")
 
@@ -821,22 +821,36 @@ class StokTakipApp(ctk.CTk):
         self._lbl(card, f"{APP_SHORT_NAME} v{APP_VERSION} — Kurumsal Stok, POS & ERP", 11.5, False, "text_muted").pack(pady=(0, 12), padx=24)
 
         self._lbl(card, "Kullanıcı Adı", 12, True).pack(anchor="w", padx=32)
-        self.login_user = ctk.CTkEntry(card, width=366, height=36); self.login_user.insert(0, DEFAULT_ADMIN_USER); self.login_user.pack(padx=32, pady=(4, 10))
+        self.login_user = ctk.CTkEntry(card, width=366, height=36, placeholder_text="Kullanıcı adınızı girin"); self.login_user.pack(padx=32, pady=(4, 10))
         self._lbl(card, "Şifre", 12, True).pack(anchor="w", padx=32)
-        self.login_pass = ctk.CTkEntry(card, width=366, height=36, show="•"); self.login_pass.insert(0, DEFAULT_ADMIN_PASS); self.login_pass.pack(padx=32, pady=(4, 10))
+        self.login_pass = ctk.CTkEntry(card, width=366, height=36, show="•", placeholder_text="Şifrenizi girin"); self.login_pass.pack(padx=32, pady=(4, 10))
         self.login_pass.bind("<Return>", lambda _e: self._handle_login())
 
         self.login_err = self._lbl(card, "", 12, False, "danger"); self.login_err.pack(padx=32)
-        self._btn(card, "Giriş Yap", self._handle_login, "primary", width=366, height=38, font=ui_font(14, "bold")).pack(padx=32, pady=(6, 12))
+        self._btn(card, "Giriş Yap", self._handle_login, "primary", width=366, height=36, font=ui_font(13.5, "bold")).pack(padx=32, pady=(4, 6))
+        self._btn(card, "📝 Kayıt Ol (Yeni Hesap & Şirket)", self._open_register_dialog, "teal", width=366, height=34, font=ui_font(12, "bold")).pack(padx=32, pady=(0, 8))
 
-        qbox = ctk.CTkFrame(card, fg_color=COLORS["surface_alt"], corner_radius=10); qbox.pack(fill="x", padx=32, pady=(0, 22))
-        self._lbl(qbox, "Hızlı Test Hesapları:", 11, True, "text_muted").pack(pady=(6, 4))
-        qrow = self._row(qbox); qrow.pack(fill="x", padx=8, pady=(0, 8))
-        self._btn(qrow, f"Yönetici ({DEFAULT_ADMIN_USER}/{DEFAULT_ADMIN_PASS})", lambda: self._fill_login(DEFAULT_ADMIN_USER, DEFAULT_ADMIN_PASS), "purple", height=28).pack(side="left", expand=True, fill="x", padx=3)
-        self._btn(qrow, f"Personel ({DEFAULT_STAFF_USER}/{DEFAULT_STAFF_PASS})", lambda: self._fill_login(DEFAULT_STAFF_USER, DEFAULT_STAFF_PASS), "teal", height=28).pack(side="left", expand=True, fill="x", padx=3)
+        demo_box = ctk.CTkFrame(card, fg_color=COLORS["surface_alt"], corner_radius=10, border_width=1, border_color=COLORS["purple"])
+        demo_box.pack(fill="x", padx=32, pady=(0, 8))
+        self._lbl(demo_box, "✨ Vitrin Modu — Şifresiz Tek Tıkla İncele", 11, True, "purple").pack(pady=(6, 4))
+        drow = self._row(demo_box); drow.pack(fill="x", padx=8, pady=(0, 6))
+        self._btn(drow, "🛡️ Yönetici Demosu", lambda: self._handle_demo_login("admin"), "purple", height=30, font=ui_font(11, "bold")).pack(side="left", expand=True, fill="x", padx=(0, 4))
+        self._btn(drow, "👤 Personel Demosu", lambda: self._handle_demo_login("staff"), "muted", height=30, font=ui_font(11, "bold")).pack(side="left", expand=True, fill="x", padx=(4, 0))
+        self._lbl(card, f"{APP_SHORT_NAME} v{APP_VERSION} • {APP_DEVELOPER_FOOTER}", 10.5, False, "text_muted").pack(pady=(2, 12))
+        self.login_user.focus_set()
 
-    def _fill_login(self, u: str, p: str) -> None:
-        self._set_e(self.login_user, u); self._set_e(self.login_pass, p); self.login_err.configure(text="")
+    def _handle_demo_login(self, role: str) -> None:
+        user, err = self.db.authenticate_demo_role(role)
+        if err or not user:
+            self.login_err.configure(text=err); return
+        self.current_user = user; self._build_main_shell()
+
+    def _open_register_dialog(self) -> None:
+        RegisterDialog(self, on_success=self._on_registered)
+
+    def _on_registered(self, user: Dict[str, Any]) -> None:
+        self.current_user = user
+        self._build_main_shell()
 
     def _handle_login(self) -> None:
         user, err = self.db.authenticate(self.login_user.get(), self.login_pass.get())
@@ -885,6 +899,7 @@ class StokTakipApp(ctk.CTk):
         self.theme_btn = self._btn(foot, "☀️ Açık Tema" if self.theme_mode == "dark" else "🌙 Koyu Tema", self._toggle_theme, "muted", height=26)
         self.theme_btn.pack(fill="x", pady=(0, 3))
         self._btn(foot, "🚪  Çıkış Yap", self._logout, "danger", height=26).pack(fill="x")
+        self._lbl(foot, APP_DEVELOPER_FOOTER, 9.5, False, "text_muted").pack(pady=(4, 0))
 
         main_col = ctk.CTkFrame(shell, fg_color=COLORS["bg"], corner_radius=0)
         main_col.grid(row=0, column=1, sticky="nsew", padx=10, pady=(6, 10))
@@ -1076,8 +1091,8 @@ class StokTakipApp(ctk.CTk):
                         iid = str(r["product_id"])
                         if self.fc_tree.exists(iid):
                             vals = list(self.fc_tree.item(iid, "values"))
-                            if len(vals) >= 10:
-                                vals[9] = format_currency(r["estimated_cost_incl"]); self.fc_tree.item(iid, values=vals)
+                            if len(vals) >= 11:
+                                vals[10] = format_currency(r["estimated_cost_incl"]); self.fc_tree.item(iid, values=vals)
                     self._fc_kpis["budget"].configure(text=format_currency(total_b))
         except Exception:
             pass
@@ -1153,8 +1168,16 @@ class StokTakipApp(ctk.CTk):
             ("types", "Ürün Çeşidi", "primary"), ("qty", "Toplam Stok", "teal"),
             ("cost", "Stok Maliyet Değeri", "purple"), ("profit", "Net Kâr (Fire/İade Düş.)", "success"),
             ("alerts", "Kritik / SKT Uyarısı", "danger"),
-        ], (0, 8))
-        skt_card = self._card(parent, border_color=COLORS["warning"]); skt_card.pack(fill="x", pady=(0, 8))
+        ], (0, 6))
+        ai_card = self._card(parent, 10, COLORS["purple"]); ai_card.pack(fill="x", pady=(0, 6))
+        ai_row = self._row(ai_card); ai_row.pack(fill="x", padx=12, pady=7)
+        ai_txt_col = self._row(ai_row); ai_txt_col.pack(side="left", fill="x", expand=True)
+        self.dash_ai_title = self._lbl(ai_txt_col, "🤖 Yapay Zeka Akıllı Öngörü Kartı", 12, True, "purple")
+        self.dash_ai_title.pack(anchor="w")
+        self.dash_ai_lbl = self._lbl(ai_txt_col, "Yerel ML talep tahmini hesaplanıyor...", 11.5, False, "text", wraplength=820, justify="left")
+        self.dash_ai_lbl.pack(anchor="w")
+        self._btn(ai_row, "🤖 AI Tahminleri →", lambda: self.show_page("forecast"), "purple", width=140, height=28).pack(side="right", padx=(8, 0))
+        skt_card = self._card(parent, border_color=COLORS["warning"]); skt_card.pack(fill="x", pady=(0, 6))
         self._lbl(skt_card, "⏰ SKT (Son Kullanma Tarihi) Uyarıları (30 Gün İçinde Dolacak veya Geçmiş Ürünler)", 12, True, "warning").pack(anchor="w", padx=12, pady=(6, 2))
         self.skt_tree = self._make_table(skt_card, [("sku", "SKU", 100), ("name", "Ürün Adı", 240), ("lot", "Parti / Lot No", 130), ("skt", "SKT", 120), ("qty", "Stok", 110), ("status", "SKT Durumu", 150)], height=3)
         charts = self._row(parent); charts.pack(fill="both", expand=True)
@@ -1167,6 +1190,14 @@ class StokTakipApp(ctk.CTk):
         for k, v in (("types", str(st["total_types"])), ("qty", format_qty(st["total_qty"])), ("cost", format_currency(st["total_cost"])),
                      ("profit", format_currency(st["realized_net_profit"])), ("alerts", f"{st['critical_count']} Kritik | {st['expiring_count']} SKT")):
             self._kpi_labels[k].configure(text=v)
+        if hasattr(self, "dash_ai_lbl"):
+            try:
+                ins = self.ai.build_dashboard_ai_insights(limit=1)
+                acc_s = f" • Backtest Doğruluk: %{ins['avg_accuracy_pct']:.1f}" if ins.get("avg_accuracy_pct") else ""
+                self.dash_ai_title.configure(text=f"🤖 Yapay Zeka Akıllı Öngörü Kartı ({ins['engine']}{acc_s})")
+                self.dash_ai_lbl.configure(text=ins["headline"])
+            except Exception:
+                pass
         exp_rows = [
             (str(i["id"]), (i["sku"], i["name"], i["lot_number"] or "-", format_date_tr(i["expiry_date"]), format_qty_with_unit(i["quantity"], i["unit"]), i["expiry_status"]),
              "critical" if i["days_left"] <= 0 else "warning")
@@ -2609,9 +2640,9 @@ class StokTakipApp(ctk.CTk):
         self._btn(right, "CSV", lambda: self._export_forecast("csv"), "teal", width=62).pack(side="left", padx=3)
 
         cbar = self._card(parent); cbar.pack(fill="x", pady=(0, 6))
-        self._lbl(cbar, "Analiz Penceresi:", 12, True).pack(side="left", padx=(10, 4), pady=7)
+        self._lbl(cbar, "ML Modeli:", 12, True).pack(side="left", padx=(10, 4), pady=7)
         self.fc_mode_var, self.fc_cover_var = ctk.StringVar(value="Hibrit (30+90g ML)"), ctk.StringVar(value="30 Gün")
-        ctk.CTkOptionMenu(cbar, width=170, values=["Hibrit (30+90g ML)", "Son 30 Gün", "Son 90 Gün"], variable=self.fc_mode_var, command=lambda _v: self._refresh_forecast()).pack(side="left", padx=4)
+        ctk.CTkOptionMenu(cbar, width=195, values=["Hibrit (30+90g ML)", "Ridge ML + Mevsimsellik", "Holt Çift Üstel Trend", "Son 30 Gün", "Son 90 Gün"], variable=self.fc_mode_var, command=lambda _v: self._refresh_forecast()).pack(side="left", padx=4)
         self._lbl(cbar, "Hedef Kapsama:", 12, True).pack(side="left", padx=(10, 4))
         ctk.CTkOptionMenu(cbar, width=105, values=["15 Gün", "30 Gün", "45 Gün", "60 Gün"], variable=self.fc_cover_var, command=lambda _v: self._refresh_forecast()).pack(side="left", padx=4)
         self._lbl(cbar, "Emniyet (Gün):", 12, True).pack(side="left", padx=(10, 4))
@@ -2620,7 +2651,8 @@ class StokTakipApp(ctk.CTk):
 
         self._fc_kpis = self._kpi_row(parent, [("urgent", "Acil Risk (≤7g / Tükendi)", "danger"), ("soon", "30 Gün İçinde Tükenecek", "warning"),
                                                ("ord_cnt", "Sipariş Önerilen Ürün", "primary"), ("budget", "Tahmini Sipariş Bütçesi (KDV Dahil)", "success")])
-        self.fc_tree = self._make_table(parent, [("sku", "SKU", 86), ("nm", "Ürün Adı", 185), ("cur", "Mevcut Stok", 90), ("s30", "30g Satış", 76), ("s90", "90g Satış", 76), ("spd", "Günlük Hız", 86), ("tr", "Trend", 76), ("days", "Tükenme", 92), ("ord", "Önerilen Sipariş", 108), ("cost", "Tahmini Tutar", 112), ("rsk", "Risk Durumu", 108)], height=14)
+        self.fc_tree = self._make_table(parent, [("sku", "SKU", 80), ("nm", "Ürün Adı", 170), ("abc", "ABC-XYZ", 66), ("cur", "Mevcut", 82), ("s30", "30g/90g", 82), ("spd", "ML Hız", 80), ("mdl", "Model & Doğruluk", 150), ("rop", "Emniyet/ROP", 92), ("days", "Tükenme", 84), ("ord", "Sipariş", 90), ("cost", "Tutar", 98), ("rsk", "Risk", 98)], height=14)
+        self.fc_tree.bind("<Double-1>", self._show_forecast_detail)
 
     def _refresh_forecast(self) -> None:
         try:
@@ -2634,12 +2666,33 @@ class StokTakipApp(ctk.CTk):
         self._fc_kpis["ord_cnt"].configure(text=str(sum(1 for r in rows if r["recommended_order_qty"] > 0)))
         self._fc_kpis["budget"].configure(text=format_currency(sum(r["estimated_cost_incl"] for r in rows)))
         self._fill_tree(self.fc_tree, [
-            (str(r["product_id"]), (r["sku"], r["name"], format_qty_with_unit(r["current_qty"], r["unit"]), format_qty(r["sold_30d"], r["unit"]), format_qty(r["sold_90d"], r["unit"]), f"{r['predicted_daily_demand']:.2f}/gün", r["trend_label"],
-                                    "TÜKENDİ" if r["days_until_stockout"] == 0 else (f"{r['days_until_stockout']:.1f} gün" if r["days_until_stockout"] is not None else "Durağan"),
-                                    format_qty_with_unit(r["recommended_order_qty"], r["unit"]), format_currency(r["estimated_cost_incl"]), r["risk"]),
+            (str(r["product_id"]), (
+                r["sku"], r["name"], r.get("abc_xyz", "-"), format_qty_with_unit(r["current_qty"], r["unit"]),
+                f"{format_qty(r['sold_30d'], r['unit'])} / {format_qty(r['sold_90d'], r['unit'])}",
+                f"{r['predicted_daily_demand']:.2f}/g ({r['trend_label'].split()[0]})",
+                f"{r.get('model_used', '-')} (%{r.get('accuracy_pct', 0):.0f})",
+                f"{r.get('safety_stock_qty', 0):.1f} / {r.get('reorder_point', 0):.1f}",
+                "TÜKENDİ" if r["days_until_stockout"] == 0 else (f"{r['days_until_stockout']:.1f} gün" if r["days_until_stockout"] is not None else "Durağan"),
+                format_qty_with_unit(r["recommended_order_qty"], r["unit"]), format_currency(r["estimated_cost_incl"]), r["risk"],
+            ),
              "critical" if r["risk"] in ("TÜKENDİ", "ACİL (≤7 Gün)", "KRİTİK") else ("warning" if r["risk"] in ("YAKIN (≤15 Gün)", "PLANLA (≤30 Gün)") else ""))
             for r in rows
         ])
+
+    def _show_forecast_detail(self, _e=None) -> None:
+        sel = self.fc_tree.selection()
+        if not sel or sel[0] not in getattr(self, "_last_forecast", {}):
+            return
+        r = self._last_forecast[sel[0]]
+        wk_h = ", ".join(f"{v:.0f}" for v in r.get("weekly_history", []))
+        wk_f = ", ".join(f"{v:.1f}" for v in r.get("weekly_forecast", []))
+        messagebox.showinfo(
+            f"🤖 ML Talep Detayı — {r['name']}",
+            f"{r.get('ai_explanation', '')}\n\n"
+            f"Son 8 Hafta Gerçek Satış: [{wk_h}]\n"
+            f"Gelecek 4 Hafta ML Tahmini: [{wk_f}]\n"
+            f"Önerilen Sipariş: {format_qty_with_unit(r['recommended_order_qty'], r['unit'])} ({format_currency(r['estimated_cost_incl'])})",
+        )
 
     def _order_from_forecast(self) -> None:
         sel = self.fc_tree.selection()
@@ -2685,7 +2738,7 @@ class StokTakipApp(ctk.CTk):
         self.ano_summary_lbl = self._lbl(t_ano, "", 12, True, "danger"); self.ano_summary_lbl.pack(anchor="w", pady=2)
         self.ano_tree = self._make_table(t_ano, [("sv", "Önem", 72), ("tp", "Anomali Türü", 130), ("dt", "Tarih / Saat", 120), ("u", "Kullanıcı", 88), ("tg", "Ürün / Hedef", 175), ("wh", "Depo", 95), ("q", "Miktar", 88), ("mt", "Ölçüm", 105), ("rs", "Tespit Nedeni", 300)], height=14)
 
-        self.user_tree = self._make_table(t_usr, [("u", "Kullanıcı", 130), ("fn", "Ad Soyad", 190), ("rl", "Rol", 105), ("st", "Durum", 85), ("cr", "Oluşturulma", 145), ("ll", "Son Giriş", 145)], height=10)
+        self.user_tree = self._make_table(t_usr, [("u", "Kullanıcı", 115), ("fn", "Ad Soyad", 160), ("co", "Şirket / E-posta", 220), ("rl", "Rol", 95), ("st", "Durum", 75), ("cr", "Oluşturulma", 130), ("ll", "Son Giriş", 130)], height=10)
         self.user_tree.bind("<<TreeviewSelect>>", self._on_user_select)
         uform = self._card(t_usr); uform.pack(fill="x", pady=(6, 0))
         r1 = self._row(uform); r1.pack(fill="x", padx=8, pady=7)
@@ -2698,6 +2751,7 @@ class StokTakipApp(ctk.CTk):
         r2 = self._row(uform); r2.pack(fill="x", padx=8, pady=(0, 7))
         self._btn(r2, "➕ Ekle", self._add_user, "success", width=110).pack(side="left", padx=3)
         self._btn(r2, "💾 Güncelle", self._update_user, "primary", width=105).pack(side="left", padx=3)
+        self._btn(r2, "👁️ Üye & Şirket Detayı", self._show_user_detail, "teal", width=170).pack(side="left", padx=3)
         self._btn(r2, "🗑️ Sil", self._delete_user, "danger", width=95).pack(side="right", padx=3)
 
         abar = self._card(t_aud); abar.pack(fill="x", pady=(0, 6))
@@ -2753,7 +2807,15 @@ class StokTakipApp(ctk.CTk):
         if not self.is_admin:
             return
         users = self.db.get_users(self.current_user["role"])
-        self._fill_tree(self.user_tree, [(str(u["id"]), (u["username"], u["full_name"], u["role"], "Aktif" if u["is_active"] else "Pasif", u["created_at"], u["last_login"]), "warning" if not u["is_active"] else "") for u in users])
+        self._admin_users_map = {str(u["id"]): u for u in users}
+        self._fill_tree(self.user_tree, [
+            (str(u["id"]), (
+                u["username"], u["full_name"],
+                f"{u.get('company_name') or '-'} ({u.get('email') or '-'})" if (u.get("company_name") or u.get("email")) else "-",
+                u["role"], "Aktif" if u["is_active"] else "Pasif", u["created_at"], u["last_login"],
+            ), "warning" if not u["is_active"] else "")
+            for u in users
+        ])
         self.aud_user_menu.configure(values=["Tümü"] + [u["username"] for u in users] + ["sistem"])
         logs = self.db.get_audit_logs(self.aud_user_var.get(), self.aud_act_var.get(), self.aud_search.get()); self._last_audit = logs
         self._fill_tree(self.audit_tree, [(str(l["id"]), (f"{format_date_tr(l['log_date'])} {l['log_time'][:5]}", l["username"], l["user_role"], l["action_type"], l["target"], l["details"]), "") for l in logs])
@@ -2792,9 +2854,18 @@ class StokTakipApp(ctk.CTk):
     def _on_user_select(self, _e=None) -> None:
         sel = self.user_tree.selection()
         if sel:
-            self._selected_user_id = int(sel[0]); v = self.user_tree.item(sel[0], "values")
-            self._set_e(self.uf_user, v[0]); self._set_e(self.uf_name, v[1]); self._set_e(self.uf_pass)
-            self.uf_role.set(v[2]); self.uf_active.set(v[3] == "Aktif")
+            self._selected_user_id = int(sel[0])
+            u = getattr(self, "_admin_users_map", {}).get(sel[0])
+            if u:
+                self._set_e(self.uf_user, u["username"]); self._set_e(self.uf_name, u["full_name"]); self._set_e(self.uf_pass)
+                self.uf_role.set(u["role"]); self.uf_active.set(bool(u["is_active"]))
+
+    def _show_user_detail(self) -> None:
+        if not self._selected_user_id:
+            messagebox.showinfo("Bilgi", "Detaylarını görmek için listeden bir kullanıcı seçin."); return
+        u = getattr(self, "_admin_users_map", {}).get(str(self._selected_user_id))
+        if u:
+            UserDetailDialog(self, u)
 
     def _add_user(self) -> None:
         self._safe(lambda: (self.db.add_user(self.uf_user.get(), self.uf_pass.get(), self.uf_name.get(), self.uf_role.get(), *self._actor), self._set_e(self.uf_pass), self._refresh_admin()))

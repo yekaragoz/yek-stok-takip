@@ -10,24 +10,30 @@ import secrets
 from datetime import date, datetime
 from typing import Optional, Tuple
 
-APP_NAME = "Yusuf Efe Karagöz'ün Stok Takip Programı"
-APP_SHORT_NAME = "YEK Stok Takip"
+APP_NAME = "YEK ERP | Akıllı Stok, POS ve Cari Yönetim Sistemi"
+APP_SHORT_NAME = "YEK ERP"
 APP_OWNER = "Yusuf Efe Karagöz"
-APP_VERSION = "4.5.0"
+APP_DEVELOPER_FOOTER = "Geliştirici: Yusuf Efe Karagöz"
+APP_VERSION = "4.6.0"
 DB_FILENAME = "stok_takip.db"
 DEFAULT_COMPANY_NAME = APP_NAME
-# Eski sürümlerin varsayılan işletme adları (yeni markaya otomatik taşınır; elle girilmiş adlara dokunulmaz)
-LEGACY_COMPANY_NAMES = ("StokPro Kurumsal", "StokPro Kurumsal A.Ş.", "StokPro Kurumsal A.S.")
+# Eski sürümlerin varsayılan işletme adları (yeni SaaS markasına otomatik taşınır; elle girilmiş adlara dokunulmaz)
+LEGACY_COMPANY_NAMES = (
+    "StokPro Kurumsal",
+    "StokPro Kurumsal A.Ş.",
+    "StokPro Kurumsal A.S.",
+    "Yusuf Efe Karagöz'ün Stok Takip Programı",
+)
 DEFAULT_CRITICAL_LEVEL = 10
 
 ROLE_ADMIN = "Yönetici"
 ROLE_STAFF = "Personel"
 ROLES = (ROLE_ADMIN, ROLE_STAFF)
 
-DEFAULT_ADMIN_USER = "admin"
-DEFAULT_ADMIN_PASS = "1234"
-DEFAULT_STAFF_USER = "personel"
-DEFAULT_STAFF_PASS = "1234"
+DEFAULT_ADMIN_USER = "yek_admin"
+DEFAULT_ADMIN_PASS = "YekAdmin!2026"
+DEFAULT_STAFF_USER = "yek_personel"
+DEFAULT_STAFF_PASS = "YekPers!2026"
 
 UNITS = ("Adet", "Kg", "Litre", "Koli", "Paket")
 DECIMAL_UNITS = {"Kg", "Litre"}
@@ -69,7 +75,9 @@ MOVEMENT_DIRECTION_MAP = {
 AUDIT_ACTIONS = (
     "Tümü",
     "Giriş Yapıldı",
+    "Demo Girişi",
     "Çıkış Yapıldı",
+    "Yeni Kayıt",
     "Ürün Ekleme",
     "Ürün Güncelleme",
     "Ürün Silme",
@@ -199,6 +207,19 @@ def format_filesize(num_bytes: int) -> str:
             return f"{size:.1f} {unit}"
         size /= 1024.0
     return f"{size:.1f} TB"
+
+
+def validate_tc_kimlik(tc_no: str) -> str:
+    """11 haneli resmi Türkiye Cumhuriyeti Kimlik Numarası kuralını doğrular."""
+    tc = "".join(ch for ch in str(tc_no or "").strip() if ch.isdigit())
+    if len(tc) != 11 or tc[0] == "0":
+        raise ValueError("Geçerli 11 haneli bir TC Kimlik Numarası giriniz (0 ile başlayamaz).")
+    digits = [int(c) for c in tc]
+    d10 = ((sum(digits[0:9:2]) * 7) - sum(digits[1:8:2])) % 10
+    d11 = sum(digits[0:10]) % 10
+    if digits[9] != d10 or digits[10] != d11:
+        raise ValueError("TC Kimlik Numarası doğrulaması geçersiz. Lütfen doğru 11 haneli TC numaranızı giriniz.")
+    return tc
 
 
 def turkish_lower(text: str) -> str:

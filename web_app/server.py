@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -14,10 +15,12 @@ import sys
 import tempfile
 import time
 from contextlib import asynccontextmanager
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -48,7 +51,7 @@ from desktop_extras import (
 from finance import FinanceService, export_customer_statement_pdf
 from fx_live import FX_INTERVAL_LABELS, FX_SOURCES, LiveFXStream
 from integrations import IntegrationManager
-from models import APP_NAME, APP_SHORT_NAME, APP_VERSION, ROLE_ADMIN
+from models import APP_DEVELOPER_FOOTER, APP_NAME, APP_OWNER, APP_SHORT_NAME, APP_VERSION, ROLE_ADMIN
 from thermal_printer import PAPER_WIDTHS, PRINTER_MODES, ThermalPrinterService, render_receipt_text
 
 setup_logging()
@@ -62,6 +65,8 @@ os.makedirs(IMAGES_DIR, exist_ok=True)
 
 class _AppServices:
     def __init__(self) -> None:
+        t0 = time.perf_counter()
+        self.boot_ts = time.time()
         ensure_brand_assets()
         db_path = os.environ.get("YEK_DB_PATH") or os.environ.get("STOKPRO_DB_PATH") or None
         self.db = DatabaseManager(db_path=db_path)
@@ -85,6 +90,7 @@ class _AppServices:
                 secret = secrets.token_hex(32)
                 self.db.set_setting("web_token_secret", secret)
         self.secret = secret.encode("utf-8")
+        self.boot_ms = round((time.perf_counter() - t0) * 1000.0, 1)
 
 
 svc: Optional[_AppServices] = None
@@ -97,21 +103,55 @@ def get_svc() -> _AppServices:
     return svc
 
 
+def _is_cloud_demo_mode() -> bool:
+    return bool(os.environ.get("RENDER") or os.environ.get("YEK_DEMO_AUTO_RESET") == "1")
+
+
+def _minutes_until_next_hour() -> int:
+    now = datetime.now()
+    return max(1, 60 - now.minute)
+
+
+async def _hourly_cloud_demo_reset_loop() -> None:
+    """Yalnızca bulut/Render vitrin ortamında saat başı temiz 90 günlük demo verisine sıfırlar (yerel DB'ye asla dokunmaz)."""
+    while True:
+        wait_sec = max(30, _minutes_until_next_hour() * 60)
+        await asyncio.sleep(wait_sec)
+        try:
+            s = get_svc()
+            load_rich_demo_data(s.db, s.finance, s.commerce, "sistem", ROLE_ADMIN)
+            log.info("Saatlik vitrin demo verisi otomatik yenilendi.")
+        except Exception as exc:
+            log.warning("Saatlik demo yenileme atlandı: %s", exc)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     s = get_svc()
     s.fx_stream.start()
-    log.info("YEK Web & Mobil PWA API başlatıldı (DB: %s)", s.db.db_path)
+    reset_task = None
+    if _is_cloud_demo_mode():
+        try:
+            if len(s.db.get_movements(limit=25)) < 20:
+                load_rich_demo_data(s.db, s.finance, s.commerce, "sistem", ROLE_ADMIN)
+                log.info("Bulut vitrin modu: 90 günlük zengin demo verisi otomatik yüklendi.")
+        except Exception as exc:
+            log.warning("İlk demo yüklemesi atlandı: %s", exc)
+        reset_task = asyncio.create_task(_hourly_cloud_demo_reset_loop())
+    log.info("YEK ERP Web & Mobil PWA API başlatıldı (DB: %s)", s.db.db_path)
     try:
         yield
     finally:
+        if reset_task is not None:
+            reset_task.cancel()
         s.fx_stream.stop()
-        log.info("YEK Web & Mobil PWA API kapatıldı.")
+        log.info("YEK ERP Web & Mobil PWA API kapatıldı.")
 
 
 app = FastAPI(title=f"{APP_NAME} ({APP_SHORT_NAME}) API", version=APP_VERSION, lifespan=lifespan)
 
 cors_origins = [o.strip() for o in os.environ.get("YEK_CORS_ORIGINS", "*").split(",") if o.strip()]
+app.add_middleware(GZipMiddleware, minimum_size=500)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=cors_origins or ["*"],
@@ -119,6 +159,22 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def performance_and_cache_middleware(request: Request, call_next):
+    t0 = time.perf_counter()
+    resp = await call_next(request)
+    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+    resp.headers["X-Response-Time-Ms"] = str(elapsed_ms)
+    path = request.url.path
+    if path.startswith("/assets/"):
+        resp.headers.setdefault("Cache-Control", "public, max-age=604800, stale-while-revalidate=2592000")
+    elif path.startswith("/static/"):
+        resp.headers.setdefault("Cache-Control", "public, max-age=86400, stale-while-revalidate=604800")
+    elif path.startswith("/api/"):
+        resp.headers.setdefault("Cache-Control", "no-store")
+    return resp
 
 
 # ------------------------------------------------------------------
@@ -132,9 +188,16 @@ def _b64d(txt: str) -> bytes:
     return base64.urlsafe_b64decode(txt + "=" * ((4 - len(txt) % 4) % 4))
 
 
-def create_token(user: Dict[str, Any], ttl_seconds: int = 7 * 86400) -> str:
+def create_token(user: Dict[str, Any], ttl_seconds: int = 7 * 86400, is_demo: bool = False) -> str:
     s = get_svc()
-    payload = {"uid": int(user["id"]), "u": user["username"], "r": user["role"], "fn": user["full_name"], "exp": int(time.time()) + ttl_seconds}
+    payload = {
+        "uid": int(user["id"]),
+        "u": user["username"],
+        "r": user["role"],
+        "fn": user["full_name"],
+        "demo": bool(is_demo),
+        "exp": int(time.time()) + ttl_seconds,
+    }
     body = _b64e(json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
     sig = _b64e(hmac.new(s.secret, body.encode("ascii"), hashlib.sha256).digest())
     return f"{body}.{sig}"
@@ -211,6 +274,23 @@ def _temp_file_response(suffix: str, filename: str, media_type: str, writer) -> 
 class LoginIn(BaseModel):
     username: str
     password: str
+
+
+class DemoLoginIn(BaseModel):
+    role: str = "staff"  # "admin" | "staff"
+
+
+class RegisterIn(BaseModel):
+    full_name: str
+    tc_no: str
+    email: str
+    phone: str
+    username: str
+    password: str
+    password_confirm: str
+    company_name: str
+    company_address: str
+    company_description: str
 
 
 class ProductIn(BaseModel):
@@ -373,7 +453,25 @@ class FxRatesIn(BaseModel):
 def api_health() -> Dict[str, Any]:
     s = get_svc()
     rates = s.finance.get_exchange_rates()
-    return {"ok": True, "app": APP_NAME, "short_name": APP_SHORT_NAME, "version": APP_VERSION, "company": s.db.get_company_name(), "usd_rate": rates["USD"], "eur_rate": rates["EUR"]}
+    return {
+        "ok": True,
+        "app": APP_NAME,
+        "short_name": APP_SHORT_NAME,
+        "developer": APP_OWNER,
+        "developer_footer": APP_DEVELOPER_FOOTER,
+        "version": APP_VERSION,
+        "company": s.db.get_company_name(),
+        "usd_rate": rates["USD"],
+        "eur_rate": rates["EUR"],
+        "uptime_sec": int(max(0.0, time.time() - s.boot_ts)),
+        "boot_ms": s.boot_ms,
+        "ai_engine": s.ai.engine_label,
+        "ml_active": bool(getattr(s.ai, "ml_active", True)),
+        "modules_count": 16,
+        "keepalive_ready": True,
+        "demo_reset_enabled": _is_cloud_demo_mode(),
+        "next_reset_min": _minutes_until_next_hour(),
+    }
 
 
 @app.post("/api/auth/login")
@@ -387,7 +485,52 @@ def api_login(body: LoginIn, request: Request) -> Dict[str, Any]:
         "token": create_token(user),
         "user": {"id": user["id"], "username": user["username"], "full_name": user["full_name"], "role": user["role"]},
         "can_admin": can_admin,
+        "is_demo": False,
         "company": s.db.get_company_name(),
+        "app_name": APP_NAME,
+        "developer_footer": APP_DEVELOPER_FOOTER,
+        "rates": s.fx_stream.get_snapshot(),
+    }
+
+
+@app.post("/api/auth/demo-login")
+def api_demo_login(body: DemoLoginIn, request: Request) -> Dict[str, Any]:
+    """Şifreleri istemciye göstermeden tek tıkla imzalı vitrin/demo oturumu başlatır."""
+    s = get_svc()
+    user, err = s.db.authenticate_demo_role(body.role)
+    if err or not user:
+        raise HTTPException(status_code=400, detail=err or "Demo oturumu başlatılamadı.")
+    can_admin = (user["role"] == ROLE_ADMIN) and is_local_request(request)
+    return {
+        "ok": True,
+        "token": create_token(user, ttl_seconds=2 * 3600, is_demo=True),
+        "user": {"id": user["id"], "username": user["username"], "full_name": user["full_name"], "role": user["role"]},
+        "can_admin": can_admin,
+        "is_demo": True,
+        "demo_reset_note": f"Vitrin Modu: Test ortamındaki değişiklikler saat başı otomatik olarak temiz demo verisine sıfırlanır (~{_minutes_until_next_hour()} dk).",
+        "company": s.db.get_company_name(),
+        "app_name": APP_NAME,
+        "developer_footer": APP_DEVELOPER_FOOTER,
+        "rates": s.fx_stream.get_snapshot(),
+    }
+
+
+@app.post("/api/auth/register")
+def api_register(body: RegisterIn) -> Dict[str, Any]:
+    s = get_svc()
+    try:
+        user = s.db.register_user(body.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {
+        "ok": True,
+        "token": create_token(user),
+        "user": {
+            "id": user["id"], "username": user["username"], "full_name": user["full_name"],
+            "role": user["role"], "company_name": user.get("company_name", ""),
+        },
+        "can_admin": False,
+        "company": user.get("company_name") or s.db.get_company_name(),
         "app_name": APP_NAME,
         "rates": s.fx_stream.get_snapshot(),
     }
@@ -397,7 +540,14 @@ def api_login(body: LoginIn, request: Request) -> Dict[str, Any]:
 def api_me(request: Request, user: Dict[str, Any] = Depends(current_user)) -> Dict[str, Any]:
     s = get_svc()
     can_admin = (user.get("r") == ROLE_ADMIN) and is_local_request(request)
-    return {"user": user, "can_admin": can_admin, "company": s.db.get_company_name(), "rates": s.fx_stream.get_snapshot()}
+    return {
+        "user": user,
+        "can_admin": can_admin,
+        "is_demo": bool(user.get("demo", False)),
+        "company": s.db.get_company_name(),
+        "developer_footer": APP_DEVELOPER_FOOTER,
+        "rates": s.fx_stream.get_snapshot(),
+    }
 
 
 @app.get("/api/rates")
@@ -426,6 +576,7 @@ def api_dashboard(request: Request, user: Dict[str, Any] = Depends(current_user)
     alerts = s.commerce.collect_notifications(s.ai if can_admin else None, can_admin)
     return {
         "company": s.db.get_company_name(),
+        "developer_footer": APP_DEVELOPER_FOOTER,
         "rates": s.fx_stream.get_snapshot(),
         "stats": {
             "total_types": st["total_types"],
@@ -437,6 +588,7 @@ def api_dashboard(request: Request, user: Dict[str, Any] = Depends(current_user)
             "expiring_count": st["expiring_count"],
             "total_receivables": st.get("total_receivables", 0),
         },
+        "ai_insights": s.ai.build_dashboard_ai_insights(limit=3),
         "expiring_items": st.get("expiring_items", [])[:20],
         "category_dist": st.get("category_dist", []),
         "monthly_labels": st.get("monthly_labels", []),
@@ -1014,9 +1166,65 @@ def api_turnover(_user: Dict[str, Any] = Depends(current_user)) -> List[Dict[str
 
 
 @app.get("/api/forecast")
-def api_forecast(_user: Dict[str, Any] = Depends(current_user)) -> Dict[str, Any]:
+def api_forecast(
+    mode: str = Query(default="Hibrit (30+90g ML)"),
+    cover_days: int = Query(default=30, ge=1, le=365),
+    safety_days: int = Query(default=7, ge=0, le=90),
+    _user: Dict[str, Any] = Depends(current_user),
+) -> Dict[str, Any]:
     s = get_svc()
-    return {"engine": s.ai.engine_label, "rows": s.ai.forecast_stock_depletion(30, 14)}
+    rows = s.ai.forecast_stock_depletion(mode=mode, cover_days=cover_days, safety_days=safety_days)
+    active_accs = [float(r["accuracy_pct"]) for r in rows if float(r.get("sold_90d", 0)) > 0 and float(r.get("accuracy_pct", 0)) > 0]
+    avg_acc = round(sum(active_accs) / len(active_accs), 1) if active_accs else 0.0
+    abc_counts = {"A": 0, "B": 0, "C": 0}
+    for r in rows:
+        cls = str(r.get("abc_xyz", "CZ"))[:1]
+        if cls in abc_counts:
+            abc_counts[cls] += 1
+    return {
+        "engine": s.ai.engine_label,
+        "ml_active": bool(getattr(s.ai, "ml_active", False)),
+        "mode": mode,
+        "cover_days": cover_days,
+        "safety_days": safety_days,
+        "summary": {
+            "total": len(rows),
+            "avg_accuracy_pct": avg_acc,
+            "abc_counts": abc_counts,
+            "urgent_count": sum(1 for r in rows if r["risk"] in ("TÜKENDİ", "ACİL (≤7 Gün)")),
+            "order_count": sum(1 for r in rows if float(r["recommended_order_qty"]) > 0),
+            "total_budget_incl": round(sum(float(r["estimated_cost_incl"]) for r in rows), 2),
+        },
+        "rows": rows,
+    }
+
+
+@app.get("/api/forecast/export/{fmt}")
+def api_forecast_export(
+    fmt: str,
+    mode: str = Query(default="Hibrit (30+90g ML)"),
+    cover_days: int = Query(default=30, ge=1, le=365),
+    safety_days: int = Query(default=7, ge=0, le=90),
+    _user: Dict[str, Any] = Depends(current_user),
+) -> Response:
+    s = get_svc()
+    rows = s.ai.forecast_stock_depletion(mode=mode, cover_days=cover_days, safety_days=safety_days)
+    hdrs = ["SKU", "Ürün", "ABC-XYZ", "Mevcut", "30g Satış", "90g Satış", "ML Günlük Hız", "Model", "Doğruluk %", "Emniyet Stoğu", "ROP", "Tükenme", "Önerilen Sipariş", "Tutar (Dahil)", "Risk"]
+    data = [
+        [
+            r["sku"], r["name"], r.get("abc_xyz", "-"), r["current_qty"], r["sold_30d"], r["sold_90d"],
+            r["predicted_daily_demand"], r.get("model_used", "-"), f"%{r.get('accuracy_pct', 0):.0f}",
+            r.get("safety_stock_qty", 0), r.get("reorder_point", 0),
+            "TÜKENDİ" if r["days_until_stockout"] == 0 else (f"{r['days_until_stockout']:.1f}g" if r["days_until_stockout"] is not None else "Durağan"),
+            r["recommended_order_qty"], r["estimated_cost_incl"], r["risk"],
+        ]
+        for r in rows
+    ]
+    if fmt == "pdf":
+        return _temp_file_response(".pdf", "yek_ai_talep_tahmini.pdf", "application/pdf", lambda p: reports.export_table_report_pdf(p, s.db.get_company_name(), f"AI ML Talep Tahmini ({mode})", f"Motor: {s.ai.engine_label} | Kapsama: {cover_days}g, Emniyet: {safety_days}g", hdrs, data))
+    if fmt == "csv":
+        return _temp_file_response(".csv", "yek_ai_talep_tahmini.csv", "text/csv; charset=utf-8", lambda p: reports.export_to_csv(p, hdrs, data))
+    return _temp_file_response(".xlsx", "yek_ai_talep_tahmini.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", lambda p: reports.export_to_excel(p, f"{s.db.get_company_name()} — AI ML Talep Tahmini", hdrs, data, "AI_Tahmin"))
 
 
 class FxConfigIn(BaseModel):
@@ -1299,7 +1507,7 @@ def pwa_manifest() -> JSONResponse:
         content={
             "name": APP_NAME,
             "short_name": APP_SHORT_NAME,
-            "description": "Yusuf Efe Karagöz'ün Tam 16 Modüllü Stok Takip, POS, Cari, ERP ve Canlı Kur Uygulaması",
+            "description": "YEK ERP | Akıllı Stok, POS, Cari, Üretim & Yapay Zeka Yönetim Sistemi — Geliştirici: Yusuf Efe Karagöz",
             "start_url": "/",
             "display": "standalone",
             "background_color": "#0F172A",
