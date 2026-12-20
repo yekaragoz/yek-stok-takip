@@ -168,12 +168,12 @@ async def performance_and_cache_middleware(request: Request, call_next):
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
     resp.headers["X-Response-Time-Ms"] = str(elapsed_ms)
     path = request.url.path
-    if path.startswith("/assets/"):
+    if path in ("/", "/sw.js", "/manifest.json") or path.startswith("/api/"):
+        resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    elif path.startswith("/assets/"):
         resp.headers.setdefault("Cache-Control", "public, max-age=604800, stale-while-revalidate=2592000")
     elif path.startswith("/static/"):
         resp.headers.setdefault("Cache-Control", "public, max-age=86400, stale-while-revalidate=604800")
-    elif path.startswith("/api/"):
-        resp.headers.setdefault("Cache-Control", "no-store")
     return resp
 
 

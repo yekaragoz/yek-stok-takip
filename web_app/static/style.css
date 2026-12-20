@@ -182,10 +182,10 @@ pre.term { background: #0b1220; color: #e2e8f0; padding: 12px; border-radius: 10
 .srv-pill.srv-err { border-color: rgba(239,68,68,.45); background: rgba(239,68,68,.12); color: var(--danger); }
 
 /* Vitrin Modu (Tek Tıkla Şifresiz Demo) & Geliştirici Alt Bilgi */
-.demo-showcase { margin-top: 12px; padding: 11px; border-radius: 12px; background: var(--surface-alt); border: 1px dashed rgba(139,92,246,.5); text-align: left; }
+.demo-showcase { margin-top: 12px; padding: 11px; border-radius: 12px; background: var(--surface-alt); border: 1px dashed rgba(139,92,246,.5); text-align: left; overflow: hidden; }
 .demo-title { font-size: 12px; font-weight: 800; color: var(--purple); margin-bottom: 8px; text-align: center; }
-.demo-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
-.demo-btns .btn { width: 100%; justify-content: center; text-align: center; padding: 8px 8px; font-size: 11.5px; }
+.demo-btns { display: flex; flex-direction: column; gap: 7px; }
+.demo-btns .btn { width: 100%; max-width: 100%; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 9px 10px; font-size: 12px; white-space: normal; line-height: 1.25; text-align: center; }
 .demo-note { margin-top: 8px; font-size: 11px; line-height: 1.4; color: var(--muted); text-align: center; }
 .demo-banner { background: linear-gradient(90deg, rgba(139,92,246,.16), rgba(6,182,212,.14)); border-bottom: 1px solid rgba(139,92,246,.35); padding: 6px 14px; font-size: 11.5px; color: var(--text); text-align: center; }
 .dev-footer { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--border); font-size: 11px; color: var(--muted); text-align: center; }

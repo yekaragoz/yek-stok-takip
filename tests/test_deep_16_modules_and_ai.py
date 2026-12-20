@@ -61,7 +61,7 @@ class Deep16ModulesAndAITest(unittest.TestCase):
         h_get = self.client.get("/api/health")
         self.assertEqual(h_get.status_code, 200)
         self.assertIn("x-response-time-ms", h_get.headers)
-        self.assertEqual(h_get.headers.get("cache-control"), "no-store")
+        self.assertIn("no-store", h_get.headers.get("cache-control", ""))
         hj = h_get.json()
         self.assertTrue(hj["ok"])
         self.assertEqual(hj["modules_count"], 16)

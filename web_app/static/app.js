@@ -76,7 +76,13 @@ async function api(path, opts = {}) {
 function dlUrl(path) { return path + (path.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(TOKEN); }
 
 // PWA & Tema & Tam Ekran
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/sw.js").then((reg) => reg.update?.()).catch(() => {});
+  let _swReloaded = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!_swReloaded) { _swReloaded = true; window.location.reload(); }
+  });
+}
 window.addEventListener("beforeinstallprompt", (e) => {
   e.preventDefault(); DEFERRED_INSTALL = e;
   $("install-btn-login")?.classList.remove("hidden"); $("install-btn-top")?.classList.remove("hidden");

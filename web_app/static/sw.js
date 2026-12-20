@@ -1,9 +1,8 @@
-const CACHE_NAME = "yek-stok-pwa-v10";
+const CACHE_NAME = "yek-stok-pwa-v12";
 const STATIC_ASSETS = [
-  "/",
-  "/static/style.css?v=47",
-  "/static/app.js?v=47",
-  "/static/pages_pro.js?v=47",
+  "/static/style.css?v=49",
+  "/static/app.js?v=49",
+  "/static/pages_pro.js?v=49",
   "/manifest.json",
   "/assets/yek_logo_256.png",
   "/assets/hero_banner.webp",
@@ -23,6 +22,22 @@ self.addEventListener("fetch", (e) => {
   const u = new URL(e.request.url);
   if (u.pathname.startsWith("/api/") || e.request.method !== "GET") return;
 
+  // Ana HTML (/) için her zaman Network-First: yeni sürüm anında görünür, çevrimdışında önbellekten açılır
+  if (u.pathname === "/" || e.request.mode === "navigate") {
+    e.respondWith(
+      fetch(e.request, { cache: "no-store" })
+        .then((r) => {
+          if (r.ok) {
+            const c = r.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(e.request, c)).catch(() => {});
+          }
+          return r;
+        })
+        .catch(() => caches.match(e.request))
+    );
+    return;
+  }
+
   // Görsellerde Cache-First (sıfır bekleme)
   if (u.pathname.startsWith("/assets/")) {
     e.respondWith(
@@ -37,7 +52,7 @@ self.addEventListener("fetch", (e) => {
     return;
   }
 
-  // App-Shell (/ ve /static/*) için Stale-While-Revalidate (anında açılış + arka planda güncelleme)
+  // Versiyonlu /static/* dosyaları için Stale-While-Revalidate
   e.respondWith(
     caches.match(e.request).then((cached) => {
       const net = fetch(e.request).then((r) => {
