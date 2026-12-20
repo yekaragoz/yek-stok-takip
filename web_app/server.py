@@ -281,6 +281,7 @@ class DemoLoginIn(BaseModel):
 
 
 class RegisterIn(BaseModel):
+    account_type: str = ""
     full_name: str
     tc_no: str
     email: str
@@ -527,7 +528,8 @@ def api_register(body: RegisterIn) -> Dict[str, Any]:
         "token": create_token(user),
         "user": {
             "id": user["id"], "username": user["username"], "full_name": user["full_name"],
-            "role": user["role"], "company_name": user.get("company_name", ""),
+            "role": user["role"], "account_type": user.get("account_type", "Bireysel / Şahıs"),
+            "company_name": user.get("company_name", ""),
         },
         "can_admin": False,
         "company": user.get("company_name") or s.db.get_company_name(),

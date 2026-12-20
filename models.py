@@ -29,6 +29,7 @@ DEFAULT_CRITICAL_LEVEL = 10
 ROLE_ADMIN = "Yönetici"
 ROLE_STAFF = "Personel"
 ROLES = (ROLE_ADMIN, ROLE_STAFF)
+ACCOUNT_TYPES = ("Bireysel / Şahıs", "Kurumsal (Ltd. / A.Ş.)")
 
 DEFAULT_ADMIN_USER = "yek_admin"
 DEFAULT_ADMIN_PASS = "YekAdmin!2026"
@@ -220,6 +221,40 @@ def validate_tc_kimlik(tc_no: str) -> str:
     if digits[9] != d10 or digits[10] != d11:
         raise ValueError("TC Kimlik Numarası doğrulaması geçersiz. Lütfen doğru 11 haneli TC numaranızı giriniz.")
     return tc
+
+
+def validate_vkn(vkn_raw: str) -> str:
+    """10 haneli resmi Türkiye Gelir İdaresi Başkanlığı (GİB) Vergi Kimlik Numarası (VKN) algoritmasını doğrular."""
+    vkn = "".join(ch for ch in str(vkn_raw or "").strip() if ch.isdigit())
+    if len(vkn) != 10:
+        raise ValueError("Kurumsal kayıt için geçerli 10 haneli Vergi Kimlik Numarası (VKN) giriniz.")
+    digits = [int(c) for c in vkn]
+    total = 0
+    for i in range(9):
+        tmp = (digits[i] + (9 - i)) % 10
+        val = (tmp * (2 ** (9 - i))) % 9
+        if tmp != 0 and val == 0:
+            val = 9
+        total += val
+    check = (10 - (total % 10)) % 10
+    if digits[9] != check:
+        raise ValueError("Vergi Kimlik Numarası (VKN) doğrulaması geçersiz. Lütfen doğru 10 haneli VKN numaranızı giriniz.")
+    return vkn
+
+
+def validate_tckn_or_vkn(raw: str, account_type: str = "") -> Tuple[str, str]:
+    """Hesap türüne göre 11 haneli TCKN (Bireysel/Şahıs) veya 10 haneli VKN (Kurumsal Ltd./A.Ş.) doğrular."""
+    digits_only = "".join(ch for ch in str(raw or "").strip() if ch.isdigit())
+    at_low = turkish_lower(str(account_type or "").strip())
+    if "kurumsal" in at_low or "vkn" in at_low or "ltd" in at_low or "a.ş" in at_low:
+        return validate_vkn(digits_only), ACCOUNT_TYPES[1]
+    if "bireysel" in at_low or "şahıs" in at_low or "sahis" in at_low or "tckn" in at_low:
+        return validate_tc_kimlik(digits_only), ACCOUNT_TYPES[0]
+    if len(digits_only) == 10:
+        return validate_vkn(digits_only), ACCOUNT_TYPES[1]
+    if len(digits_only) == 11:
+        return validate_tc_kimlik(digits_only), ACCOUNT_TYPES[0]
+    raise ValueError("Geçerli 11 haneli TCKN (Bireysel/Şahıs) veya 10 haneli VKN (Kurumsal Ltd./A.Ş.) giriniz.")
 
 
 def turkish_lower(text: str) -> str:

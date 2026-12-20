@@ -1,8 +1,8 @@
-const CACHE_NAME = "yek-stok-pwa-v12";
+const CACHE_NAME = "yek-stok-pwa-v13";
 const STATIC_ASSETS = [
-  "/static/style.css?v=49",
-  "/static/app.js?v=49",
-  "/static/pages_pro.js?v=49",
+  "/static/style.css?v=50",
+  "/static/app.js?v=50",
+  "/static/pages_pro.js?v=50",
   "/manifest.json",
   "/assets/yek_logo_256.png",
   "/assets/hero_banner.webp",

@@ -285,8 +285,41 @@ class StokProTestSuite(unittest.TestCase):
         users = self.db.get_users(ROLE_ADMIN)
         found = [u for u in users if u["username"] == "mkaya_demo"]
         self.assertEqual(len(found), 1)
+        self.assertEqual(found[0]["account_type"], "Bireysel / Şahıs")
         self.assertEqual(found[0]["company_address"], base_payload["company_address"])
         self.assertEqual(found[0]["company_description"], base_payload["company_description"])
+
+        # Kurumsal (Ltd. / A.Ş.) 10 haneli resmi GİB VKN doğrulaması
+        from models import ACCOUNT_TYPES, validate_vkn
+
+        self.assertEqual(validate_vkn("1234567890"), "1234567890")
+        for bad_vkn in ("", "12345", "1234567891", "10000000146"):
+            with self.assertRaises(ValueError):
+                validate_vkn(bad_vkn)
+
+        corp_payload = dict(
+            base_payload,
+            account_type=ACCOUNT_TYPES[1],
+            full_name="Selin Aydın",
+            tc_no="1234567890",
+            email="selin@aydinteknoloji.com.tr",
+            username="selin_as",
+            company_name="Aydın Teknoloji A.Ş.",
+        )
+        # Kurumsal seçiliyken 11 haneli TCKN reddedilmeli
+        with self.assertRaises(ValueError):
+            self.db.register_user(dict(corp_payload, tc_no="11111111110"))
+        # Bireysel seçiliyken 10 haneli VKN reddedilmeli
+        with self.assertRaises(ValueError):
+            self.db.register_user(dict(corp_payload, account_type=ACCOUNT_TYPES[0], tc_no="1234567890"))
+        # Geçerli 10 haneli VKN ile Kurumsal kayıt başarılı olmalı
+        corp_u = self.db.register_user(corp_payload)
+        self.assertEqual(corp_u["account_type"], ACCOUNT_TYPES[1])
+        self.assertEqual(corp_u["tc_no"], "1234567890")
+        self.assertEqual(corp_u["role"], ROLE_STAFF)
+        # Mükerrer VKN engellenmeli
+        with self.assertRaises(ValueError):
+            self.db.register_user(dict(corp_payload, username="selin_as2", email="selin2@aydinteknoloji.com.tr"))
 
 
 if __name__ == "__main__":

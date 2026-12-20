@@ -722,7 +722,7 @@ renderAdmin = async function (tab = "usr") {
       <div class="tbl-wrap mt10"><table><thead><tr><th>Kullanıcı</th><th>Ad Soyad</th><th>Şirket / E-posta</th><th>Rol</th><th>Durum</th><th>Son Giriş</th><th>İşlemler</th></tr></thead><tbody>
         ${users.map((u) => `<tr class="${u.is_active ? "" : "warn"}">
           <td><b>${esc(u.username)}</b></td><td>${esc(u.full_name)}</td>
-          <td><b>${esc(u.company_name || "-")}</b><div class="muted">${esc(u.email || "-")} ${u.tc_no ? "• TC: " + esc(u.tc_no) : ""}</div></td>
+          <td><b>${esc(u.company_name || "-")}</b><div class="muted">${esc(u.email || "-")} ${u.tc_no ? `• ${String(u.tc_no).length === 10 ? "VKN" : "TCKN"}: ` + esc(u.tc_no) : ""}</div></td>
           <td><span class="badge ${u.role === "Yönetici" ? "b-crit" : "b-ok"}">${esc(u.role)}</span></td>
           <td>${u.is_active ? "🟢 Aktif" : "⚪ Pasif"}</td>
           <td>${esc(u.last_login || "-")}</td>
@@ -907,7 +907,8 @@ window.showUserDetail = (id) => {
     <div class="tbl-wrap"><table><tbody>
       <tr><th>Ad Soyad</th><td><b>${esc(u.full_name || "-")}</b></td></tr>
       <tr><th>Kullanıcı Adı / Rol</th><td><b>${esc(u.username)}</b> • <span class="badge ${u.role === "Yönetici" ? "b-crit" : "b-ok"}">${esc(u.role)}</span> (${u.is_active ? "🟢 Aktif" : "⚪ Pasif"})</td></tr>
-      <tr><th>TC Kimlik No</th><td>${esc(u.tc_no || "-")}</td></tr>
+      <tr><th>Hesap Türü</th><td><b>${esc(u.account_type || "Bireysel / Şahıs")}</b></td></tr>
+      <tr><th>TCKN / VKN</th><td>${esc(u.tc_no || "-")} ${u.tc_no ? (String(u.tc_no).length === 10 ? "(10 Haneli VKN)" : "(11 Haneli TCKN)") : ""}</td></tr>
       <tr><th>E-posta</th><td>${esc(u.email || "-")}</td></tr>
       <tr><th>Telefon</th><td>${esc(u.phone || "-")}</td></tr>
       <tr><th>Şirket / İşletme Adı</th><td><b>${esc(u.company_name || "-")}</b></td></tr>

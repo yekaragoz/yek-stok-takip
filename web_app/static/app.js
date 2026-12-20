@@ -128,6 +128,17 @@ window.switchAuthTab = (mode) => {
   if ($("reg-err")) $("reg-err").textContent = "";
 };
 
+window.onRegAcctTypeChange = () => {
+  const isCorp = ($("reg-acct-type")?.value || "").includes("Kurumsal");
+  if ($("reg-tc-lbl")) $("reg-tc-lbl").textContent = isCorp ? "TCKN / VKN (10 Haneli VKN) *" : "TCKN / VKN (11 Haneli TCKN) *";
+  if ($("reg-tc")) {
+    $("reg-tc").maxLength = isCorp ? 10 : 11;
+    $("reg-tc").placeholder = isCorp ? "10 haneli Vergi Kimlik No (VKN)" : "11 haneli TC Kimlik No";
+  }
+  if ($("reg-comp-lbl")) $("reg-comp-lbl").textContent = isCorp ? "Şirket Unvanı (Ltd. / A.Ş.) *" : "Şirket / İşletme Adı *";
+  if ($("reg-comp")) $("reg-comp").placeholder = isCorp ? "Örn: Yıldız Ticaret Ltd. Şti." : "Firma / Şahıs İşletmesi Adı";
+};
+
 $("register-form")?.addEventListener("submit", async (e) => {
   e.preventDefault(); $("reg-err").textContent = "";
   const p1 = $("reg-pass").value, p2 = $("reg-pass2").value;
@@ -136,6 +147,7 @@ $("register-form")?.addEventListener("submit", async (e) => {
     const d = await api("/api/auth/register", {
       method: "POST",
       body: JSON.stringify({
+        account_type: $("reg-acct-type")?.value || "Bireysel / Şahıs",
         full_name: $("reg-fname").value.trim(),
         tc_no: $("reg-tc").value.trim(),
         email: $("reg-email").value.trim(),

@@ -10,7 +10,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" type="image/png" href="/assets/yek_logo_256.png" />
   <link rel="apple-touch-icon" href="/assets/yek_logo_256.png" />
-  <link rel="stylesheet" href="/static/style.css?v=49" />
+  <link rel="stylesheet" href="/static/style.css?v=50" />
 </head>
 <body>
   <!-- GİRİŞ / KAYIT EKRANI -->
@@ -41,13 +41,18 @@
         </div>
       </form>
       <form id="register-form" class="hidden">
+        <label>Hesap Türü *</label>
+        <select id="reg-acct-type" onchange="onRegAcctTypeChange()">
+          <option value="Bireysel / Şahıs">👤 Bireysel / Şahıs İşletmesi (11 Haneli TCKN)</option>
+          <option value="Kurumsal (Ltd. / A.Ş.)">🏢 Kurumsal — Limited / A.Ş. (10 Haneli VKN)</option>
+        </select>
         <div class="reg-grid">
-          <div><label>Ad Soyad *</label><input id="reg-fname" type="text" placeholder="Adınız Soyadınız" required /></div>
-          <div><label>TC Kimlik No (11 Hane) *</label><input id="reg-tc" type="text" inputmode="numeric" maxlength="11" placeholder="11 haneli TC No" required /></div>
+          <div><label>Yetkili Ad Soyad *</label><input id="reg-fname" type="text" placeholder="Adınız Soyadınız" required /></div>
+          <div><label id="reg-tc-lbl">TCKN / VKN (11 Haneli TCKN) *</label><input id="reg-tc" type="text" inputmode="numeric" maxlength="11" placeholder="11 haneli TC Kimlik No" required /></div>
           <div><label>E-posta Adresi *</label><input id="reg-email" type="email" placeholder="ornek@sirket.com" required /></div>
           <div><label>Telefon Numarası *</label><input id="reg-phone" type="tel" placeholder="05XX XXX XX XX" required /></div>
           <div><label>Kullanıcı Adı *</label><input id="reg-user" type="text" placeholder="En az 3 karakter" required /></div>
-          <div><label>Şirket / İşletme Adı *</label><input id="reg-comp" type="text" placeholder="Firma / Dükkan Adı" required /></div>
+          <div><label id="reg-comp-lbl">Şirket / İşletme Adı *</label><input id="reg-comp" type="text" placeholder="Firma / Dükkan Adı" required /></div>
           <div><label>Şifre (En Az 6 Krk) *</label><input id="reg-pass" type="password" minlength="6" placeholder="Güçlü şifre" required /></div>
           <div><label>Şifre Tekrar *</label><input id="reg-pass2" type="password" minlength="6" placeholder="Şifreyi doğrulayın" required /></div>
         </div>
@@ -138,7 +143,7 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js?v=49"></script>
-  <script src="/static/pages_pro.js?v=49"></script>
+  <script src="/static/app.js?v=50"></script>
+  <script src="/static/pages_pro.js?v=50"></script>
 </body>
 </html>

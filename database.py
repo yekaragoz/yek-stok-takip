@@ -39,6 +39,7 @@ from models import (
     is_critical_stock,
     turkish_lower,
     validate_tc_kimlik,
+    validate_tckn_or_vkn,
     verify_password,
 )
 
@@ -254,6 +255,7 @@ class DatabaseManager:
             ("tc_no", "TEXT NOT NULL DEFAULT ''"), ("email", "TEXT NOT NULL DEFAULT ''"),
             ("phone", "TEXT NOT NULL DEFAULT ''"), ("company_name", "TEXT NOT NULL DEFAULT ''"),
             ("company_address", "TEXT NOT NULL DEFAULT ''"), ("company_description", "TEXT NOT NULL DEFAULT ''"),
+            ("account_type", "TEXT NOT NULL DEFAULT 'Bireysel / Şahıs'"),
         ])
         conn.execute("UPDATE users SET role = ? WHERE LOWER(username) IN ('admin', ?) AND role != ?", (ROLE_ADMIN, DEFAULT_ADMIN_USER.lower(), ROLE_ADMIN))
 
@@ -598,18 +600,19 @@ class DatabaseManager:
         with self._connect() as conn:
             return [dict(r) for r in conn.execute(
                 """SELECT id, username, full_name, role, is_active, created_at, last_login,
-                   tc_no, email, phone, company_name, company_address, company_description
+                   account_type, tc_no, email, phone, company_name, company_address, company_description
                    FROM users ORDER BY id ASC"""
             ).fetchall()]
 
     def register_user(self, data: Dict[str, Any]) -> Dict[str, Any]:
-        """Yeni kurumsal üye kaydı oluşturur (tüm kimlik ve şirket alanları zorunludur; rol daima Personel atanır)."""
+        """Yeni bireysel/kurumsal üye kaydı oluşturur (tüm kimlik/VKN ve şirket alanları zorunludur; rol daima Personel atanır)."""
         import re as _re
 
         uname = str(data.get("username", "")).strip()
         pwd = str(data.get("password", ""))
         pwd2 = str(data.get("password_confirm", pwd))
         fname = str(data.get("full_name", "")).strip()
+        acct_raw = str(data.get("account_type", "")).strip()
         tc_raw = str(data.get("tc_no", "")).strip()
         email = str(data.get("email", "")).strip().lower()
         phone = str(data.get("phone", "")).strip()
@@ -618,8 +621,8 @@ class DatabaseManager:
         comp_desc = str(data.get("company_description", "")).strip()
 
         if len(fname) < 3:
-            raise ValueError("Ad Soyad zorunludur (en az 3 karakter).")
-        tc = validate_tc_kimlik(tc_raw)
+            raise ValueError("Yetkili Ad Soyad zorunludur (en az 3 karakter).")
+        tax_or_tc, acct_type = validate_tckn_or_vkn(tc_raw, acct_raw)
         if not email or not _re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
             raise ValueError("Geçerli bir e-posta adresi giriniz (zorunlu).")
         phone_digits = "".join(ch for ch in phone if ch.isdigit())
@@ -644,18 +647,19 @@ class DatabaseManager:
                 raise ValueError(f"'{uname}' kullanıcı adı zaten kayıtlı.")
             if conn.execute("SELECT 1 FROM users WHERE LOWER(email) = LOWER(?)", (email,)).fetchone():
                 raise ValueError(f"'{email}' e-posta adresi ile zaten kayıt mevcut.")
-            if conn.execute("SELECT 1 FROM users WHERE tc_no = ?", (tc,)).fetchone():
-                raise ValueError("Bu TC Kimlik Numarası ile daha önce kayıt yapılmış.")
+            if conn.execute("SELECT 1 FROM users WHERE tc_no = ?", (tax_or_tc,)).fetchone():
+                raise ValueError("Bu TCKN / VKN numarası ile daha önce kayıt yapılmış.")
 
             uid = conn.execute(
                 """INSERT INTO users (username, password_hash, full_name, role, is_active, created_at, last_login,
-                   tc_no, email, phone, company_name, company_address, company_description)
-                   VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (uname, hash_password(pwd), fname, ROLE_STAFF, now_str, now_str, tc, email, phone, comp_name, comp_addr, comp_desc),
+                   account_type, tc_no, email, phone, company_name, company_address, company_description)
+                   VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (uname, hash_password(pwd), fname, ROLE_STAFF, now_str, now_str, acct_type, tax_or_tc, email, phone, comp_name, comp_addr, comp_desc),
             ).lastrowid
+            id_kind = "VKN" if len(tax_or_tc) == 10 else "TCKN"
             self._log_audit_conn(
                 conn, uname, ROLE_STAFF, "Yeni Kayıt", comp_name,
-                f"Ad: {fname} | TC: {tc[:3]}***** {tc[-2:]} | E-posta: {email} | Tel: {phone}",
+                f"Tür: {acct_type} | Yetkili: {fname} | {id_kind}: {tax_or_tc[:3]}*****{tax_or_tc[-2:]} | E-posta: {email}",
             )
             row = conn.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
             return dict(row)

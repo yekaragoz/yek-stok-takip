@@ -14,7 +14,7 @@ import customtkinter as ctk
 from app_logger import clear_logs, get_log_path, load_db_config, read_recent_logs, save_db_config
 from commerce import export_return_receipt_pdf, export_sales_receipt_pdf
 from lan_sync import get_local_lan_ip, test_remote_lan_server
-from models import COLORS, format_currency, format_date_tr, format_qty, format_qty_with_unit, parse_quantity, ui_font
+from models import ACCOUNT_TYPES, COLORS, format_currency, format_date_tr, format_qty, format_qty_with_unit, parse_quantity, ui_font
 from thermal_printer import PAPER_WIDTHS, PRINTER_MODES, list_windows_printers, render_receipt_text
 
 
@@ -468,10 +468,10 @@ class RegisterDialog(_ProModal):
         self.on_success = on_success
 
         hdr = app._card(self, 12); hdr.pack(fill="x", padx=14, pady=(12, 6))
-        app._lbl(hdr, "📝 Kurumsal Üye & İşletme Kaydı", 15, True, "primary").pack(anchor="w", padx=12, pady=(8, 2))
+        app._lbl(hdr, "📝 Bireysel / Kurumsal Üye & İşletme Kaydı", 15, True, "primary").pack(anchor="w", padx=12, pady=(8, 2))
         app._lbl(
             hdr,
-            "TC Kimlik No, e-posta, telefon ve şirket bilgileri eksiksiz zorunludur. Yeni hesaplar Personel rolüyle oluşturulur.",
+            "Bireysel/Şahıs kayıtlarında 11 haneli TCKN, Limited/A.Ş. kurumsal kayıtlarında 10 haneli VKN ile şirket bilgileri zorunludur.",
             11, False, "text_muted", wraplength=580, justify="left",
         ).pack(anchor="w", padx=12, pady=(0, 8))
 
@@ -479,18 +479,26 @@ class RegisterDialog(_ProModal):
         scroll.pack(fill="both", expand=True, padx=14, pady=(0, 6))
         scroll.grid_columnconfigure((0, 1), weight=1)
 
+        acct_cell = app._row(scroll); acct_cell.grid(row=0, column=0, columnspan=2, sticky="ew", padx=8, pady=(6, 4))
+        app._lbl(acct_cell, "Hesap Türü *:", 11.5, True).pack(side="left", padx=(0, 8))
+        self.acct_var = ctk.StringVar(value=ACCOUNT_TYPES[0])
+        ctk.CTkOptionMenu(acct_cell, values=list(ACCOUNT_TYPES), variable=self.acct_var, width=260, command=self._on_acct_change).pack(side="left")
+
         self._fields: Dict[str, Any] = {}
+        self._labels: Dict[str, Any] = {}
         pairs = [
-            (("full_name", "Ad Soyad *", "Örn: Ahmet Yılmaz", ""), ("tc_no", "TC Kimlik No (11 Hane) *", "11 haneli TC No", "")),
+            (("full_name", "Yetkili Ad Soyad *", "Örn: Ahmet Yılmaz", ""), ("tc_no", "TCKN / VKN (11 Haneli TCKN) *", "11 haneli TC Kimlik No", "")),
             (("email", "E-posta Adresi *", "ornek@sirket.com", ""), ("phone", "Telefon Numarası *", "05XX XXX XX XX", "")),
             (("username", "Kullanıcı Adı *", "En az 3 krk, boşluksuz", ""), ("company_name", "Şirket / İşletme Adı *", "Örn: Yıldız Ticaret Ltd. Şti.", "")),
             (("password", "Şifre (En Az 6 Krk) *", "Güçlü şifre belirleyin", "•"), ("password_confirm", "Şifre Tekrar *", "Şifreyi tekrar girin", "•")),
         ]
-        for r_idx, pair in enumerate(pairs):
+        for r_idx, pair in enumerate(pairs, start=1):
             for c_idx, (key, label, ph, show_ch) in enumerate(pair):
                 cell = app._row(scroll)
                 cell.grid(row=r_idx, column=c_idx, sticky="ew", padx=8, pady=5)
-                app._lbl(cell, label, 11.5, True).pack(anchor="w", pady=(0, 2))
+                lbl_w = app._lbl(cell, label, 11.5, True)
+                lbl_w.pack(anchor="w", pady=(0, 2))
+                self._labels[key] = lbl_w
                 kw: Dict[str, Any] = {"placeholder_text": ph, "height": 34}
                 if show_ch:
                     kw["show"] = show_ch
@@ -498,12 +506,12 @@ class RegisterDialog(_ProModal):
                 ent.pack(fill="x")
                 self._fields[key] = ent
 
-        addr_box = app._row(scroll); addr_box.grid(row=4, column=0, columnspan=2, sticky="ew", padx=8, pady=5)
+        addr_box = app._row(scroll); addr_box.grid(row=5, column=0, columnspan=2, sticky="ew", padx=8, pady=5)
         app._lbl(addr_box, "Şirket Adresi (Açık Adres) *", 11.5, True).pack(anchor="w", pady=(0, 2))
         self.addr_txt = ctk.CTkTextbox(addr_box, height=58, fg_color=COLORS["surface_alt"], border_width=1, border_color=COLORS["border"], font=ui_font(11.5))
         self.addr_txt.pack(fill="x")
 
-        desc_box = app._row(scroll); desc_box.grid(row=5, column=0, columnspan=2, sticky="ew", padx=8, pady=(5, 10))
+        desc_box = app._row(scroll); desc_box.grid(row=6, column=0, columnspan=2, sticky="ew", padx=8, pady=(5, 10))
         app._lbl(desc_box, "Şirket Tarifi / Faaliyet Alanı *", 11.5, True).pack(anchor="w", pady=(0, 2))
         self.desc_txt = ctk.CTkTextbox(desc_box, height=64, fg_color=COLORS["surface_alt"], border_width=1, border_color=COLORS["border"], font=ui_font(11.5))
         self.desc_txt.pack(fill="x")
@@ -516,9 +524,16 @@ class RegisterDialog(_ProModal):
         app._btn(bbar, "İptal", self.destroy, "muted", width=100, height=36).pack(side="right", padx=3)
         self._fields["full_name"].focus_set()
 
+    def _on_acct_change(self, val: str) -> None:
+        is_corp = "Kurumsal" in str(val)
+        self._labels["tc_no"].configure(text="TCKN / VKN (10 Haneli VKN) *" if is_corp else "TCKN / VKN (11 Haneli TCKN) *")
+        self._fields["tc_no"].configure(placeholder_text="10 haneli Vergi Kimlik No (VKN)" if is_corp else "11 haneli TC Kimlik No")
+        self._labels["company_name"].configure(text="Şirket Unvanı (Ltd. / A.Ş.) *" if is_corp else "Şirket / İşletme Adı *")
+
     def _submit(self) -> None:
         self.err_lbl.configure(text="")
         payload = {k: w.get().strip() if k not in ("password", "password_confirm") else w.get() for k, w in self._fields.items()}
+        payload["account_type"] = self.acct_var.get()
         payload["company_address"] = self.addr_txt.get("1.0", "end").strip()
         payload["company_description"] = self.desc_txt.get("1.0", "end").strip()
         try:
@@ -547,7 +562,8 @@ class UserDetailDialog(_ProModal):
         rows = [
             ("Ad Soyad", user.get("full_name") or "-"),
             ("Kullanıcı Adı / Rol", f"{user.get('username', '-')}  ({user.get('role', '-')})  —  {'Aktif' if user.get('is_active') else 'Pasif'}"),
-            ("TC Kimlik No", user.get("tc_no") or "-"),
+            ("Hesap Türü", user.get("account_type") or "Bireysel / Şahıs"),
+            ("TCKN / VKN", f"{user.get('tc_no') or '-'} ({'10 Haneli VKN' if len(str(user.get('tc_no') or '')) == 10 else '11 Haneli TCKN'})" if user.get("tc_no") else "-"),
             ("E-posta", user.get("email") or "-"),
             ("Telefon", user.get("phone") or "-"),
             ("Şirket / İşletme Adı", user.get("company_name") or "-"),
